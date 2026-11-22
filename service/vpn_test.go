@@ -201,6 +201,11 @@ func assertTorrentBlockFirst(t *testing.T, raw []byte) {
 		!slices.Contains(ports, any(float64(6969))) || len(ranges) != 1 || ranges[0] != "6881:6889" {
 		t.Fatalf("rule[3] must reject torrent ports, got %v", rules[3])
 	}
+	// Только TCP: UDP 51413 попадает в голосовые порты Discord (50000–65535),
+	// а UDP-торрент на этих портах и так ловят sniff (uTP, UDP-трекер) и nft (DHT).
+	if network, _ := rules[3]["network"].([]any); len(network) != 1 || network[0] != "tcp" {
+		t.Fatalf("rule[3] must match tcp only, got network=%v", rules[3]["network"])
+	}
 	if _, ok := rules[3]["outbound"]; ok {
 		t.Fatalf("port reject rule must not carry outbound, got %v", rules[3])
 	}

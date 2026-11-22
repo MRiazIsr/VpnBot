@@ -45,11 +45,15 @@ var trackerExact, trackerSuffix = parseTrackerList(trackerListRaw)
 // Шифрованные соединения между участниками он не видит, поэтому закрываем
 // поиск участников: трекеры по домену (sniff даёт HTTP Host и TLS SNI) и
 // стандартные порты торрента. DHT отбрасывает nft-таблица (torrentguard.go).
+//
+// Порты закрыты только для TCP: UDP 51413 попадает в голосовые порты Discord
+// (50000–65535), а UDP-торрент на этих портах — это uTP и UDP-трекер (их ловит
+// sniff) или DHT (его ловит nft). Так голос и игры по UDP правило не задевает.
 func torrentBlockRules() []RouteRule {
 	return []RouteRule{
 		{Action: "sniff"},
 		{Protocol: []string{"bittorrent"}, Action: "reject"},
 		{Domain: trackerExact, DomainSuffix: trackerSuffix, Action: "reject"},
-		{Port: []uint16{6969, 51413}, PortRange: []string{"6881:6889"}, Action: "reject"},
+		{Network: []string{"tcp"}, Port: []uint16{6969, 51413}, PortRange: []string{"6881:6889"}, Action: "reject"},
 	}
 }

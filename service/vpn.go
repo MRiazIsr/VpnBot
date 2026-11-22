@@ -38,6 +38,7 @@ type RouteConfig struct {
 
 type RouteRule struct {
 	Inbound      []string `json:"inbound,omitempty"`
+	Network      []string `json:"network,omitempty"`
 	Protocol     []string `json:"protocol,omitempty"`
 	Domain       []string `json:"domain,omitempty"`
 	DomainSuffix []string `json:"domain_suffix,omitempty"`
