@@ -448,6 +448,12 @@ func GenerateAndReload() error {
 		errs = append(errs, fmt.Errorf("Hetzner reload: %w", err))
 	}
 
+	// Страж DHT не зависит от конфига sing-box: ставится, даже если тот отвергнут.
+	if err := EnsureTorrentGuardLocal(); err != nil {
+		log.Println("Hetzner torrent guard error:", err)
+		errs = append(errs, fmt.Errorf("Hetzner %w", err))
+	}
+
 	// Зеркало конфига на RuVDS (если WG включён)
 	if IsRuVDSEnabled() {
 		if err := GenerateAndReloadRuVDS(); err != nil {
@@ -595,6 +601,13 @@ func GenerateAndReloadRuVDS() error {
 	if !IsRuVDSEnabled() {
 		return nil
 	}
+	// Страж DHT ставится всегда, даже если sing-box на RuVDS не обновился:
+	// российские выходы так же приносят абузы, как выход Hetzner.
+	return errors.Join(reloadRuVDSConfigs(), EnsureTorrentGuardRuVDS())
+}
+
+// reloadRuVDSConfigs — sing-box, затем Xray-сайдкар на RuVDS.
+func reloadRuVDSConfigs() error {
 	cfgJSON, err := GenerateRuVDSConfig()
 	if err != nil {
 		return err
