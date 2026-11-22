@@ -14,18 +14,22 @@ const (
 	TorrentGuardUnitPath = "/etc/systemd/system/vpnbot-torrent-guard.service"
 	TorrentGuardUnitName = "vpnbot-torrent-guard.service"
 	TorrentGuardTable    = "vpnbot_torrent"
+	// Выключатель: пока файл есть, vpnbot и юнит таблицу не поднимают.
+	TorrentGuardDisabledPath = "/etc/vpnbot/torrent-guard.disabled"
 )
 
 // torrentGuardNft — содержимое TorrentGuardNftPath. Заменяет только свою
 // таблицу (add + delete + определение в одной транзакции): flush ruleset
-// снёс бы ufw, Docker, relay, backhaul и zapret. Текст совпадает байт в байт
-// с ручной установкой 22.11.2026, чтобы первый запуск кода ничего не трогал.
+// снёс бы ufw, Docker, relay, backhaul и zapret. От ручной установки 22.11.2026
+// отличается только строкой отката: первый запуск кода один раз заменит файл
+// и атомарно перезагрузит таблицу.
 func torrentGuardNft() string {
 	return `#!/usr/sbin/nft -f
 # Управляется vpnbot. Отбрасывает UDP-пакеты BitTorrent DHT (BEP 5) по первым
 # байтам полезной нагрузки (@th,64 = сразу после 8-байтного UDP-заголовка;
 # @ih не годится: на RuVDS ядро 5.4 и nftables 0.9.3). Запрос "d1:ad2:id20:", ответ "d1:rd2:id20:". Другой трафик не трогает.
-# Откат: systemctl disable --now vpnbot-torrent-guard; nft delete table inet vpnbot_torrent
+# Откат: touch /etc/vpnbot/torrent-guard.disabled; nft delete table inet vpnbot_torrent
+# (vpnbot и юнит больше не поднимут таблицу; вернуть — удалить файл и сделать reload)
 table inet vpnbot_torrent
 delete table inet vpnbot_torrent
 table inet vpnbot_torrent {
@@ -44,12 +48,16 @@ table inet vpnbot_torrent {
 }
 
 // torrentGuardUnit — oneshot-юнит, который поднимает таблицу при загрузке.
-// After=nftables.service: на RuVDS он делает flush ruleset и иначе стёр бы её.
+// nftables.service на RuVDS делает flush ruleset при старте и рестарте:
+// After= ставит нас после него при загрузке, PartOf= перезапускает нас
+// вслед за `systemctl restart nftables` (аварийный рычаг из docs/ruvds-rescue.md).
 func torrentGuardUnit() string {
 	return `[Unit]
 Description=Block BitTorrent DHT packets (managed by vpnbot)
 After=network-pre.target nftables.service
 Wants=network-pre.target
+PartOf=nftables.service
+ConditionPathExists=!/etc/vpnbot/torrent-guard.disabled
 
 [Service]
 Type=oneshot
@@ -65,10 +73,20 @@ WantedBy=multi-user.target
 // при отличии (cmp -s); таблица перезагружается, если что-то поменялось или
 // её снёс чужой flush ruleset (например, откат backhaul на RuVDS). Новый
 // nft-файл сначала проверяется nft -c, рабочий файл заменяется после.
+// Выключатель и замаскированный юнит означают «страж выключен»: скрипт
+// выходит без ошибки, иначе откат стража ронял бы каждый reload.
 func torrentGuardScript() string {
 	nftNew := TorrentGuardNftPath + ".new"
 	unitNew := "/etc/vpnbot/" + TorrentGuardUnitName + ".new"
 	return fmt.Sprintf(`set -e
+if [ -e %[9]s ]; then
+	echo "страж DHT выключен: %[9]s"
+	exit 0
+fi
+if [ "$(systemctl is-enabled %[7]s 2>/dev/null)" = masked ]; then
+	echo "страж DHT выключен: юнит замаскирован"
+	exit 0
+fi
 mkdir -p /etc/vpnbot
 changed=0
 cat > %[1]s << 'NFTEOF'
@@ -96,7 +114,7 @@ fi
 nft list table inet %[8]s >/dev/null
 `, nftNew, torrentGuardNft(), TorrentGuardNftPath,
 		unitNew, torrentGuardUnit(), TorrentGuardUnitPath,
-		TorrentGuardUnitName, TorrentGuardTable)
+		TorrentGuardUnitName, TorrentGuardTable, TorrentGuardDisabledPath)
 }
 
 // EnsureTorrentGuardLocal ставит стража DHT на Hetzner (vpnbot работает там).

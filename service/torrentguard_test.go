@@ -39,10 +39,33 @@ func TestTorrentGuardUnit(t *testing.T) {
 		"RemainAfterExit=yes",
 		"ExecStart=/usr/sbin/nft -f /etc/vpnbot/torrent-guard.nft",
 		"WantedBy=multi-user.target",
+		// restart nftables (аварийный рычаг на RuVDS) делает flush ruleset:
+		// PartOf перезапускает стража вслед за ним.
+		"PartOf=nftables.service",
+		// Выключатель: при загрузке и при рестарте юнит не поднимает таблицу.
+		"ConditionPathExists=!/etc/vpnbot/torrent-guard.disabled",
 	} {
 		if !strings.Contains(u, want) {
 			t.Errorf("юнит без %q", want)
 		}
+	}
+}
+
+// Откат стража должен переживать reload: иначе первый же GenerateAndReload
+// вернул бы таблицу, а mask юнита ронял бы каждый reload (и одобрения в боте).
+func TestTorrentGuardScript_KillSwitch(t *testing.T) {
+	sc := torrentGuardScript()
+	off := strings.Index(sc, "if [ -e /etc/vpnbot/torrent-guard.disabled ]")
+	masked := strings.Index(sc, "systemctl is-enabled vpnbot-torrent-guard.service")
+	write := strings.Index(sc, "cat > ")
+	if off < 0 || write < 0 || off > write {
+		t.Errorf("проверка выключателя должна стоять до записи файлов (off=%d, write=%d)", off, write)
+	}
+	if masked < 0 || masked > write || !strings.Contains(sc, `= masked ]`) {
+		t.Errorf("замаскированный юнит должен считаться выключенным до записи файлов (masked=%d)", masked)
+	}
+	if !strings.Contains(torrentGuardNft(), "touch /etc/vpnbot/torrent-guard.disabled") {
+		t.Error("строка отката в nft-файле должна называть выключатель")
 	}
 }
 
