@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"vpnbot/database"
@@ -184,6 +185,31 @@ func assertTorrentBlockFirst(t *testing.T, raw []byte) {
 	if _, ok := rules[1]["outbound"]; ok {
 		t.Fatalf("reject rule must not carry outbound, got %v", rules[1])
 	}
+	if len(rules) < 4 {
+		t.Fatalf("expected tracker and port reject rules, got %d rules", len(rules))
+	}
+	if rules[2]["action"] != "reject" || !anyListHas(rules[2]["domain"], "tracker.opentrackr.org") ||
+		!anyListHas(rules[2]["domain_suffix"], "t-ru.org") {
+		t.Fatalf("rule[2] must reject tracker domains, got action=%v", rules[2]["action"])
+	}
+	if _, ok := rules[2]["outbound"]; ok {
+		t.Fatalf("tracker reject rule must not carry outbound")
+	}
+	ports, _ := rules[3]["port"].([]any)
+	ranges, _ := rules[3]["port_range"].([]any)
+	if rules[3]["action"] != "reject" || !slices.Contains(ports, any(float64(51413))) ||
+		!slices.Contains(ports, any(float64(6969))) || len(ranges) != 1 || ranges[0] != "6881:6889" {
+		t.Fatalf("rule[3] must reject torrent ports, got %v", rules[3])
+	}
+	if _, ok := rules[3]["outbound"]; ok {
+		t.Fatalf("port reject rule must not carry outbound, got %v", rules[3])
+	}
+}
+
+// anyListHas — есть ли строка s в JSON-массиве v (после json.Unmarshal в any).
+func anyListHas(v any, s string) bool {
+	list, _ := v.([]any)
+	return slices.Contains(list, any(s))
 }
 
 func TestBuildSingBoxConfig_BlocksBitTorrent(t *testing.T) {

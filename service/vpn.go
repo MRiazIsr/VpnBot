@@ -39,22 +39,14 @@ type RouteConfig struct {
 type RouteRule struct {
 	Inbound      []string `json:"inbound,omitempty"`
 	Protocol     []string `json:"protocol,omitempty"`
+	Domain       []string `json:"domain,omitempty"`
 	DomainSuffix []string `json:"domain_suffix,omitempty"`
 	IPCIDR       []string `json:"ip_cidr,omitempty"`
+	Port         []uint16 `json:"port,omitempty"`
+	PortRange    []string `json:"port_range,omitempty"`
 	// Action пусто = route (sing-box ≥1.11); sniff/reject идут без Outbound.
 	Action   string `json:"action,omitempty"`
 	Outbound string `json:"outbound,omitempty"`
-}
-
-// torrentBlockRules — запрет BitTorrent (TCP, uTP, UDP-трекеры). Ставится в
-// начало route.rules: sniff определяет протокол по первым байтам, reject
-// рвёт соединение раньше, чем per-inbound правило выпустит его в direct.
-// Иначе абузы за раздачи прилетают на IP наших серверов.
-func torrentBlockRules() []RouteRule {
-	return []RouteRule{
-		{Action: "sniff"},
-		{Protocol: []string{"bittorrent"}, Action: "reject"},
-	}
 }
 
 type ExperimentalConfig struct {
