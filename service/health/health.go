@@ -58,16 +58,21 @@ type Transition struct {
 // Config holds tuning knobs.
 type Config struct {
 	DownHysteresis int // consecutive bad cycles required to confirm DOWN
+	AlertAfter     int // consecutive non-OK cycles before leaving OK (<1 = 1)
 }
 
 // Evaluate computes the new snapshot and the transitions to notify.
-// Rules: a "bad" signal increments FailStreak; first bad (or any Partial)
-// is immediate DEGRADATION; DOWN only after FailStreak >= DownHysteresis.
+// Rules: a "bad" or Partial signal increments FailStreak; the service leaves OK
+// only once FailStreak >= AlertAfter (a single blip stays silent), then it is
+// DEGRADATION; DOWN only after FailStreak >= DownHysteresis.
 // Good signal resets to OK. A Transition is emitted only when Status
 // actually changes (dedup). Recovery (->OK) is always emitted.
 func Evaluate(prev Snapshot, signals []SignalResult, cfg Config, now time.Time) (Snapshot, []Transition) {
 	if cfg.DownHysteresis < 1 {
 		cfg.DownHysteresis = 1
+	}
+	if cfg.AlertAfter < 1 {
+		cfg.AlertAfter = 1
 	}
 	cur := make(Snapshot, len(signals))
 	var transitions []Transition
@@ -89,7 +94,9 @@ func Evaluate(prev Snapshot, signals []SignalResult, cfg Config, now time.Time) 
 			}
 		default:
 			st.FailStreak = old.FailStreak + 1
-			if sg.Bad && st.FailStreak >= cfg.DownHysteresis {
+			if st.FailStreak < cfg.AlertAfter && old.Status == StatusOK {
+				st.Status = StatusOK
+			} else if sg.Bad && st.FailStreak >= cfg.DownHysteresis {
 				st.Status = StatusDown
 			} else {
 				st.Status = StatusDegradation

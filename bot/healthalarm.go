@@ -39,6 +39,10 @@ func getLastIncidentList() string {
 	return lastIncidentList
 }
 
+// healthAlertAfter — сколько циклов подряд сервис должен быть не в порядке,
+// прежде чем админ получит сообщение. Одиночный сбой пробы не тревога.
+const healthAlertAfter = 2
+
 func runHealthAlarm(b *tele.Bot) {
 	for {
 		var hc database.HealthConfig
@@ -53,7 +57,7 @@ func runHealthAlarm(b *tele.Bot) {
 		prev := loadSnapshot()
 		signals := health.Collect()
 		cur, transitions := health.Evaluate(prev, signals,
-			health.Config{DownHysteresis: hc.DownHysteresis}, time.Now())
+			health.Config{DownHysteresis: hc.DownHysteresis, AlertAfter: healthAlertAfter}, time.Now())
 		saveSnapshot(cur)
 
 		for _, tr := range transitions {

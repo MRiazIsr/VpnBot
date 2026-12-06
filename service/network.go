@@ -1,8 +1,10 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"net"
+	"os"
 	"time"
 	"vpnbot/database"
 )
@@ -32,16 +34,60 @@ type NetworkStatus struct {
 
 // --- Public API ---
 
+// portCheckAttempts — сколько раз пробуем порт, прежде чем признать его
+// недоступным. Одиночный потерянный SYN на трансграничном пути — не авария.
+const portCheckAttempts = 3
+
+// dialerFor возвращает дозвонщик до host. Соединения к RuVDS уходят с адреса
+// RUVDS_SOURCE_IP, если он задан: основной адрес Hetzner из России режут
+// (теряется около трети новых соединений), а плавающий проходит целиком.
+// Остальные хосты и пустая/кривая переменная — маршрут по умолчанию.
+func dialerFor(host string, timeout time.Duration) *net.Dialer {
+	d := &net.Dialer{Timeout: timeout}
+	if ruvds := GetRuVDSIP(); ruvds == "" || host != ruvds {
+		return d
+	}
+	if ip := net.ParseIP(os.Getenv("RUVDS_SOURCE_IP")); ip != nil {
+		d.LocalAddr = &net.TCPAddr{IP: ip}
+	}
+	return d
+}
+
+// checkWithRetry повторяет проверку, пока она упирается в таймаут. Любой
+// другой ответ (успех, отказ порта) окончательный: повтор его не изменит.
+func checkWithRetry(attempts int, check func() (bool, int64, error)) (bool, int64, error) {
+	var (
+		ok  bool
+		ms  int64
+		err error
+	)
+	for i := 0; i < attempts; i++ {
+		ok, ms, err = check()
+		var ne net.Error
+		if ok || !errors.As(err, &ne) || !ne.Timeout() {
+			break
+		}
+	}
+	return ok, ms, err
+}
+
 func CheckPort(host string, port int, timeout time.Duration) (bool, int64, error) {
-	addr := fmt.Sprintf("%s:%d", host, port)
+	addr := net.JoinHostPort(host, fmt.Sprint(port))
 	start := time.Now()
-	conn, err := net.DialTimeout("tcp", addr, timeout)
+	conn, err := dialerFor(host, timeout).Dial("tcp", addr)
 	latency := time.Since(start).Milliseconds()
 	if err != nil {
 		return false, latency, err
 	}
 	conn.Close()
 	return true, latency, nil
+}
+
+// checkPortRetry — CheckPort с повтором при таймауте, для фоновых проверок.
+func checkPortRetry(host string, port int, timeout time.Duration) (bool, int64, error) {
+	return checkWithRetry(portCheckAttempts, func() (bool, int64, error) {
+		return CheckPort(host, port, timeout)
+	})
 }
 
 func CheckAllInboundPorts() []PortCheck {
@@ -66,7 +112,7 @@ func CheckAllInboundPorts() []PortCheck {
 
 		// TCP-проверка через RuVDS (полная цепочка)
 		if ruvdsIP != "" {
-			ok, ms, err := CheckPort(ruvdsIP, ib.ListenPort, timeout)
+			ok, ms, err := checkPortRetry(ruvdsIP, ib.ListenPort, timeout)
 			check.RuVDSReachable = ok
 			check.RuVDSLatencyMs = ms
 			if err != nil {
@@ -76,7 +122,7 @@ func CheckAllInboundPorts() []PortCheck {
 
 		// Прямая TCP-проверка Hetzner
 		if hetznerIP != "" {
-			ok, ms, err := CheckPort(hetznerIP, ib.ListenPort, timeout)
+			ok, ms, err := checkPortRetry(hetznerIP, ib.ListenPort, timeout)
 			check.HetznerReachable = ok
 			check.HetznerLatencyMs = ms
 			if err != nil {
@@ -97,7 +143,7 @@ func CheckAllInboundPorts() []PortCheck {
 		}
 
 		if ruvdsIP != "" {
-			ok, ms, err := CheckPort(ruvdsIP, telemetCfg.Port, timeout)
+			ok, ms, err := checkPortRetry(ruvdsIP, telemetCfg.Port, timeout)
 			check.RuVDSReachable = ok
 			check.RuVDSLatencyMs = ms
 			if err != nil {
@@ -106,7 +152,7 @@ func CheckAllInboundPorts() []PortCheck {
 		}
 
 		if hetznerIP != "" {
-			ok, ms, err := CheckPort(hetznerIP, telemetCfg.Port, timeout)
+			ok, ms, err := checkPortRetry(hetznerIP, telemetCfg.Port, timeout)
 			check.HetznerReachable = ok
 			check.HetznerLatencyMs = ms
 			if err != nil {

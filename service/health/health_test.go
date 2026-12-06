@@ -83,3 +83,28 @@ func TestEvaluate_RecoveryEmitsOKTransition(t *testing.T) {
 		t.Fatalf("want DOWN->OK recovery transition, got %v", tr)
 	}
 }
+
+func TestEvaluate_AlertAfterSuppressesSingleBlip(t *testing.T) {
+	cfg := Config{DownHysteresis: 3, AlertAfter: 2}
+	s1, tr := Evaluate(Snapshot{}, []SignalResult{sig("s", false, true)}, cfg, time.Now())
+	if s1["s"].Status != StatusOK || len(tr) != 0 {
+		t.Fatalf("одна неудача при AlertAfter=2 должна молчать, получили %v / %v", s1["s"].Status, tr)
+	}
+	s2, tr := Evaluate(s1, []SignalResult{sig("s", false, false)}, cfg, time.Now())
+	if s2["s"].Status != StatusOK || len(tr) != 0 || s2["s"].FailStreak != 0 {
+		t.Fatalf("после удачи не должно быть ни тревоги, ни «восстановлено»: %+v / %v", s2["s"], tr)
+	}
+}
+
+func TestEvaluate_AlertAfterFiresOnConsecutiveFailures(t *testing.T) {
+	cfg := Config{DownHysteresis: 3, AlertAfter: 2}
+	s1, _ := Evaluate(Snapshot{}, []SignalResult{sig("s", true, false)}, cfg, time.Now())
+	s2, tr := Evaluate(s1, []SignalResult{sig("s", true, false)}, cfg, time.Now())
+	if s2["s"].Status != StatusDegradation || len(tr) != 1 || tr[0].From != StatusOK {
+		t.Fatalf("вторая подряд неудача должна дать OK->DEGRADATION, получили %v / %v", s2["s"].Status, tr)
+	}
+	s3, tr := Evaluate(s2, []SignalResult{sig("s", true, false)}, cfg, time.Now())
+	if s3["s"].Status != StatusDown || len(tr) != 1 {
+		t.Fatalf("третья подряд неудача должна дать DOWN, получили %v / %v", s3["s"].Status, tr)
+	}
+}

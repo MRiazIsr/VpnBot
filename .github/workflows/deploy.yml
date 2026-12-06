@@ -47,6 +47,7 @@ jobs:
           RUVDS_SSH_USER=root
           RUVDS_SSH_KEY_PATH=/root/.ssh/ruvds_key
           RUVDS_SSH_PORT=22
+          RUVDS_SOURCE_IP=${{ secrets.RUVDS_SOURCE_IP }}
           ENVEOF
           chmod 600 /opt/VpnBot/.env
           echo "Environment file written"

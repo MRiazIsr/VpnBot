@@ -180,12 +180,18 @@ func sshConnect() (*ssh.Client, error) {
 	}
 
 	addr := net.JoinHostPort(ruvdsIP, port)
-	client, err := ssh.Dial("tcp", addr, config)
+	// Не ssh.Dial: исходящий адрес выбирает dialerFor (см. RUVDS_SOURCE_IP).
+	conn, err := dialerFor(ruvdsIP, config.Timeout).Dial("tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("не удалось подключиться по SSH к %s: %w", addr, err)
 	}
+	c, chans, reqs, err := ssh.NewClientConn(conn, addr, config)
+	if err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("не удалось подключиться по SSH к %s: %w", addr, err)
+	}
 
-	return client, nil
+	return ssh.NewClient(c, chans, reqs), nil
 }
 
 func runSSH(client *ssh.Client, command string) (string, error) {
