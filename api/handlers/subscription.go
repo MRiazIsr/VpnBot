@@ -66,9 +66,7 @@ func GetSubscription() gin.HandlerFunc {
 			if !inSubscription(ib) {
 				continue
 			}
-			if link := service.GenerateLinkForInbound(ib, user, serverIP); link != "" {
-				links = append(links, link)
-			}
+			links = append(links, service.GenerateLinksForInbound(ib, user, serverIP)...)
 		}
 
 		body := base64.StdEncoding.EncodeToString([]byte(strings.Join(links, "\n")))
@@ -115,9 +113,7 @@ func GetSubscriptionRuVDS() gin.HandlerFunc {
 			// Используем RuVDS IP вместо ServerAddress/SERVER_IP — клиент пойдёт на RuVDS.
 			ibCopy := ib
 			ibCopy.ServerAddress = "" // сбрасываем override чтобы serverAddr-параметр сработал
-			if link := service.GenerateLinkForInbound(ibCopy, user, ruvdsIP); link != "" {
-				links = append(links, link)
-			}
+			links = append(links, service.GenerateLinksForInbound(ibCopy, user, ruvdsIP)...)
 		}
 
 		body := base64.StdEncoding.EncodeToString([]byte(strings.Join(links, "\n")))

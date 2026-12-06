@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -525,5 +526,87 @@ func TestWriteCheckedConfig_AcceptedReplaces(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(path); string(got) != "new" {
 		t.Fatalf("config must be replaced, got %q", got)
+	}
+}
+
+func entryTestInbound() database.InboundConfig {
+	return database.InboundConfig{
+		Tag: "DE-MSK", DisplayName: "DE-MSK", Protocol: "vless", ListenPort: 2061,
+		TLSType: "reality", SNI: "moskva.live", UserType: "new",
+		RealityPublicKey: "pub", RealityShortIDs: database.JSONStringArray{"ab"},
+	}
+}
+
+func TestEntryAddressList(t *testing.T) {
+	ib := database.InboundConfig{EntryAddresses: " 203.0.113.1 , ,203.0.113.2,"}
+	got := EntryAddressList(ib)
+	if len(got) != 2 || got[0] != "203.0.113.1" || got[1] != "203.0.113.2" {
+		t.Fatalf("хотели два адреса без пробелов и пустых, получили %q", got)
+	}
+	if got := EntryAddressList(database.InboundConfig{}); len(got) != 0 {
+		t.Fatalf("пустое поле должно давать пустой список, получили %q", got)
+	}
+}
+
+func TestGenerateLinksForInbound_NoEntryAddressesIsSingleLegacyLink(t *testing.T) {
+	ib := entryTestInbound()
+	user := database.User{UUID: "u-1", Username: "user_1"}
+	got := GenerateLinksForInbound(ib, user, "198.51.100.1")
+	want := GenerateLinkForInbound(ib, user, "198.51.100.1")
+	if len(got) != 1 || got[0] != want || want == "" {
+		t.Fatalf("без EntryAddresses вывод обязан совпасть с прежним: %q против %q", got, want)
+	}
+}
+
+func TestGenerateLinksForInbound_OneLinkPerEntryAddress(t *testing.T) {
+	ib := entryTestInbound()
+	ib.ServerAddress = "203.0.113.1"
+	ib.EntryAddresses = "203.0.113.1,203.0.113.2"
+	got := GenerateLinksForInbound(ib, database.User{UUID: "u-1", Username: "user_1"}, "198.51.100.1")
+	if len(got) != 2 {
+		t.Fatalf("хотели по ссылке на адрес, получили %d: %q", len(got), got)
+	}
+	for i, wantHost := range []string{"203.0.113.1:2061", "203.0.113.2:2061"} {
+		u, err := url.Parse(got[i])
+		if err != nil {
+			t.Fatalf("ссылка %d не разбирается: %v", i, err)
+		}
+		wantName := fmt.Sprintf("DE-MSK-%d-user_1", i+1)
+		if u.Host != wantHost || u.Fragment != wantName {
+			t.Fatalf("ссылка %d: host=%q имя=%q, хотели %q / %q", i, u.Host, u.Fragment, wantHost, wantName)
+		}
+		if u.Query().Get("sni") != "moskva.live" {
+			t.Fatalf("ссылка %d потеряла SNI: %q", i, got[i])
+		}
+	}
+}
+
+func TestGenerateLinksForInbound_SingleAddressHasNoSuffix(t *testing.T) {
+	ib := entryTestInbound()
+	ib.EntryAddresses = "203.0.113.9"
+	got := GenerateLinksForInbound(ib, database.User{UUID: "u-1", Username: "user_1"}, "198.51.100.1")
+	if len(got) != 1 {
+		t.Fatalf("хотели одну ссылку, получили %q", got)
+	}
+	u, _ := url.Parse(got[0])
+	if u.Host != "203.0.113.9:2061" || u.Fragment != "DE-MSK-user_1" {
+		t.Fatalf("один адрес — без суффикса: host=%q имя=%q", u.Host, u.Fragment)
+	}
+}
+
+func TestGenerateLinksForInbound_EntryAddressesSurviveClearedServerAddress(t *testing.T) {
+	// /sub-ruvds обнуляет ServerAddress — запасные адреса должны остаться.
+	ib := entryTestInbound()
+	ib.EntryAddresses = "203.0.113.1,203.0.113.2"
+	got := GenerateLinksForInbound(ib, database.User{UUID: "u-1", Username: "user_1"}, "198.51.100.1")
+	if len(got) != 2 || !strings.Contains(got[1], "@203.0.113.2:2061") {
+		t.Fatalf("получили %q", got)
+	}
+}
+
+func TestGenerateLinksForInbound_UnlinkableProtocolIsEmpty(t *testing.T) {
+	ib := database.InboundConfig{Protocol: "xdns", EntryAddresses: "203.0.113.1,203.0.113.2"}
+	if got := GenerateLinksForInbound(ib, database.User{UUID: "u-1"}, "198.51.100.1"); len(got) != 0 {
+		t.Fatalf("для xdns ссылок нет, получили %q", got)
 	}
 }

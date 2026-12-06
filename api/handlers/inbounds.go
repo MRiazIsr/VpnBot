@@ -35,6 +35,7 @@ func trimInboundStrings(input *database.InboundConfig) {
 	input.UserType = strings.TrimSpace(input.UserType)
 	input.Flow = strings.TrimSpace(input.Flow)
 	input.ServerAddress = strings.TrimSpace(input.ServerAddress)
+	input.EntryAddresses = strings.TrimSpace(input.EntryAddresses)
 	input.RealityPrivateKey = strings.TrimSpace(input.RealityPrivateKey)
 	input.RealityPublicKey = strings.TrimSpace(input.RealityPublicKey)
 	input.Fingerprint = strings.TrimSpace(input.Fingerprint)

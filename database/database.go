@@ -242,6 +242,10 @@ type InboundConfig struct {
 	ExitOutbound  string `json:"exit_outbound"` // "" (=route.final) | "direct" | "wg-out"
 
 	ServerAddress string `json:"server_address"` // Адрес для ссылок (домен или IP). Пусто = SERVER_IP
+	// EntryAddresses — адреса входа через запятую. Если задано, подписка выдаёт
+	// по одной ссылке на каждый адрес (запасные адреса RuVDS). Пусто = одна
+	// ссылка на ServerAddress/SERVER_IP, как раньше.
+	EntryAddresses string `json:"entry_addresses"`
 
 	// Phase 2: если true, sing-box на RuVDS тоже слушает этот inbound (зеркало)
 	RuVDSEnabled bool `gorm:"default:false" json:"ruvds_enabled"`

@@ -634,6 +634,45 @@ func reloadRuVDSConfigs() error {
 	return nil
 }
 
+// EntryAddressList разбирает InboundConfig.EntryAddresses: адреса через
+// запятую, пробелы и пустые элементы отбрасываются.
+func EntryAddressList(ib database.InboundConfig) []string {
+	var out []string
+	for _, a := range strings.Split(ib.EntryAddresses, ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// GenerateLinksForInbound — ссылки инбаунда для подписки. Без EntryAddresses
+// это одна ссылка от GenerateLinkForInbound. С ними — по ссылке на каждый
+// адрес входа; при нескольких адресах к имени добавляется «-N», чтобы строки
+// в клиенте различались (только ASCII: пробел во фрагменте ссылки QueryEscape
+// превращает в «+», и клиент показал бы его буквально). Протокол без ссылки (xdns и т. п.) даёт пустой список.
+func GenerateLinksForInbound(ib database.InboundConfig, user database.User, serverAddr string) []string {
+	addrs := EntryAddressList(ib)
+	if len(addrs) == 0 {
+		if link := GenerateLinkForInbound(ib, user, serverAddr); link != "" {
+			return []string{link}
+		}
+		return nil
+	}
+	var links []string
+	for i, addr := range addrs {
+		cp := ib
+		cp.ServerAddress = addr
+		if len(addrs) > 1 {
+			cp.DisplayName = fmt.Sprintf("%s-%d", ib.DisplayName, i+1)
+		}
+		if link := GenerateLinkForInbound(cp, user, serverAddr); link != "" {
+			links = append(links, link)
+		}
+	}
+	return links
+}
+
 // GenerateLinkForInbound generates a subscription link for a given inbound config
 func GenerateLinkForInbound(ib database.InboundConfig, user database.User, serverAddr string) string {
 	if ib.ServerAddress != "" {
