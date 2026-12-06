@@ -610,3 +610,73 @@ func TestGenerateLinksForInbound_UnlinkableProtocolIsEmpty(t *testing.T) {
 		t.Fatalf("для xdns ссылок нет, получили %q", got)
 	}
 }
+
+func realityTestInbound(tag, sni string, port int) database.InboundConfig {
+	return database.InboundConfig{
+		Tag: tag, Protocol: "vless", ListenPort: port, TLSType: "reality", SNI: sni,
+		UserType: "new", RealityPrivateKey: "priv", RealityShortIDs: database.JSONStringArray{"ab"},
+	}
+}
+
+func handshakeOf(t *testing.T, cfg SingBoxConfig, tag string) map[string]any {
+	t.Helper()
+	raw, _ := json.Marshal(cfg)
+	var parsed struct {
+		Inbounds []map[string]any `json:"inbounds"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	for _, ib := range parsed.Inbounds {
+		if ib["tag"] == tag {
+			return ib["tls"].(map[string]any)["reality"].(map[string]any)["handshake"].(map[string]any)
+		}
+	}
+	t.Fatalf("инбаунд %s не найден", tag)
+	return nil
+}
+
+func TestBindRealityHandshakes_OnlyForHostsOnRuVDS(t *testing.T) {
+	cfg := buildSingBoxConfig([]database.InboundConfig{
+		realityTestInbound("DE-TCP", "yastatic.net", 2054),
+		realityTestInbound("DE-MSK-TCP", "moskva.live", 2062),
+	}, nil, nil, "")
+	bindRealityHandshakes(&cfg, "198.51.100.7", func(host string) bool { return host == "moskva.live" })
+
+	if got := handshakeOf(t, cfg, "DE-MSK-TCP")["inet4_bind_address"]; got != "198.51.100.7" {
+		t.Fatalf("рукопожатие к сайту на RuVDS должно уходить с 198.51.100.7, получили %v", got)
+	}
+	if _, has := handshakeOf(t, cfg, "DE-TCP")["inet4_bind_address"]; has {
+		t.Fatal("рукопожатие к чужому домену привязывать нельзя")
+	}
+}
+
+func TestBindRealityHandshakes_EmptyBindIsNoop(t *testing.T) {
+	cfg := buildSingBoxConfig([]database.InboundConfig{realityTestInbound("DE-MSK-TCP", "moskva.live", 2062)}, nil, nil, "")
+	bindRealityHandshakes(&cfg, "", func(string) bool { return true })
+	if _, has := handshakeOf(t, cfg, "DE-MSK-TCP")["inet4_bind_address"]; has {
+		t.Fatal("без адреса привязки конфиг меняться не должен")
+	}
+}
+
+func TestHostOnAddrs(t *testing.T) {
+	lookup := func(host string) ([]string, error) {
+		switch host {
+		case "moskva.live":
+			return []string{"203.0.113.10"}, nil
+		case "broken.example":
+			return nil, fmt.Errorf("нет ответа")
+		}
+		return []string{"192.0.2.99"}, nil
+	}
+	on := hostOnAddrs([]string{"203.0.113.10", "203.0.113.11"}, lookup)
+	if !on("moskva.live") {
+		t.Fatal("moskva.live указывает на наш адрес — ожидали true")
+	}
+	if on("yastatic.net") {
+		t.Fatal("чужой домен — ожидали false")
+	}
+	if on("broken.example") {
+		t.Fatal("при ошибке резолва без прошлого ответа — false (поведение как раньше)")
+	}
+}

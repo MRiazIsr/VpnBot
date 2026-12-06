@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
@@ -12,8 +13,10 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"vpnbot/database"
 )
@@ -125,6 +128,85 @@ type RealityConfig struct {
 type ServerEP struct {
 	Server     string `json:"server"`
 	ServerPort int    `json:"server_port"`
+	// Inet4BindAddress — исходящий адрес для обращения к handshake-серверу
+	// (dial-поле sing-box). Пусто = маршрут по умолчанию.
+	Inet4BindAddress string `json:"inet4_bind_address,omitempty"`
+}
+
+// bindRealityHandshakes привязывает Reality-рукопожатие к исходящему адресу
+// bindIP у тех инбаундов, чей handshake-сервер живёт на RuVDS (viaRuVDS).
+//
+// Зачем: sing-box на каждое входящее соединение сам идёт на handshake-сервер.
+// Если это наш сайт-приманка на RuVDS, а идём мы с основного адреса Hetzner,
+// около четверти обращений теряется (адрес режут из России) — клиент получает
+// обрыв: «REALITY: failed to dial dest: i/o timeout» (06.12.2026). С плавающего
+// адреса проходит всё. Только для конфига Hetzner: на RuVDS такого адреса нет.
+func bindRealityHandshakes(cfg *SingBoxConfig, bindIP string, viaRuVDS func(host string) bool) {
+	if bindIP == "" {
+		return
+	}
+	for i, raw := range cfg.Inbounds {
+		ib, ok := raw.(SingboxInbound)
+		if !ok || ib.TLS == nil || ib.TLS.Reality == nil {
+			continue
+		}
+		if !viaRuVDS(ib.TLS.Reality.Handshake.Server) {
+			continue
+		}
+		// TLS и Reality — указатели: копируем, чтобы не задеть зеркало RuVDS,
+		// если оно когда-нибудь будет строиться из того же значения.
+		tlsCopy := *ib.TLS
+		reality := *tlsCopy.Reality
+		reality.Handshake.Inet4BindAddress = bindIP
+		tlsCopy.Reality = &reality
+		ib.TLS = &tlsCopy
+		cfg.Inbounds[i] = ib
+	}
+}
+
+// hostOnAddrsCache — последний удачный ответ резолва по имени: при сбое DNS
+// решение не «мигает» между перезагрузками конфига.
+var hostOnAddrsCache sync.Map
+
+// hostOnAddrs возвращает проверку «указывает ли имя на один из наших адресов».
+// Ошибка резолва → прошлый ответ, а если его нет — false (как до привязки).
+func hostOnAddrs(addrs []string, lookup func(host string) ([]string, error)) func(host string) bool {
+	return func(host string) bool {
+		ips, err := lookup(host)
+		if err != nil {
+			prev, _ := hostOnAddrsCache.Load(host)
+			on, _ := prev.(bool)
+			return on
+		}
+		on := false
+		for _, ip := range ips {
+			if slices.Contains(addrs, ip) {
+				on = true
+				break
+			}
+		}
+		hostOnAddrsCache.Store(host, on)
+		return on
+	}
+}
+
+// ruvdsAddrs — все адреса RuVDS, известные vpnbot: RUVDS_IP и адреса входа
+// из EntryAddresses включённых инбаундов.
+func ruvdsAddrs(inbounds []database.InboundConfig) []string {
+	var out []string
+	if ip := GetRuVDSIP(); ip != "" {
+		out = append(out, ip)
+	}
+	for _, ib := range inbounds {
+		out = append(out, EntryAddressList(ib)...)
+	}
+	return out
+}
+
+func lookupHostTimeout(host string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	return net.DefaultResolver.LookupHost(ctx, host)
 }
 
 type OutboundConfig struct {
@@ -434,6 +516,9 @@ func GenerateAndReload() error {
 	finalTag := os.Getenv("ROUTE_FINAL")
 
 	cfg := buildSingBoxConfig(inbounds, users, extraOutbound, finalTag)
+	if src := net.ParseIP(os.Getenv("RUVDS_SOURCE_IP")); src != nil {
+		bindRealityHandshakes(&cfg, src.String(), hostOnAddrs(ruvdsAddrs(inbounds), lookupHostTimeout))
+	}
 
 	file, _ := json.MarshalIndent(cfg, "", "  ")
 
