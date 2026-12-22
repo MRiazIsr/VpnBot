@@ -55,6 +55,7 @@ func SetupRouter(r *gin.Engine, jwtSecret []byte) {
 			auth.GET("/traffic/users", handlers.GetTrafficUsers())
 			auth.GET("/traffic/users/:id", handlers.GetTrafficUser())
 			auth.GET("/traffic/inbounds", handlers.GetTrafficInbounds())
+			auth.GET("/probes", handlers.GetProbes())
 
 			// Network (Firewall + Port Forwarding + Connectivity)
 			auth.GET("/network/status", handlers.GetNetworkStatus())
@@ -68,8 +69,6 @@ func SetupRouter(r *gin.Engine, jwtSecret []byte) {
 			auth.DELETE("/network/forwards/rules", handlers.RemoveForwardRule())
 			auth.POST("/network/ping", handlers.PingPort())
 			auth.GET("/network/check-all", handlers.CheckAllPorts())
-
-
 
 			// Telemt (MTProto proxy)
 			auth.GET("/telemt/config", handlers.GetTelemetConfig())
@@ -129,6 +128,9 @@ func SetupRouter(r *gin.Engine, jwtSecret []byte) {
 	}
 
 	// Public subscription endpoints
-	r.GET("/sub/:token", handlers.GetSubscription())              // Hetzner-направленная (backward compat)
-	r.GET("/sub-ruvds/:token", handlers.GetSubscriptionRuVDS())   // RuVDS-направленная (новая)
+	r.GET("/sub/:token", handlers.GetSubscription())            // Hetzner-направленная (backward compat)
+	r.GET("/sub-ruvds/:token", handlers.GetSubscriptionRuVDS()) // RuVDS-направленная (новая)
+
+	// Страница-зонд: замеры из сети пользователя (service/probe)
+	handlers.RegisterProbe(r)
 }

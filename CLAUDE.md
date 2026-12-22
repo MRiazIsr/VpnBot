@@ -30,6 +30,7 @@ VPN management system: Go backend + Telegram bot + Next.js admin panel.
 
 - **`database/`** — GORM models (`User`, `InboundConfig`, `ConnectionLog`, `WireGuardConfig`, `TelemetConfig`), SQLite init with auto-migration and seed data
 - **`service/`** — sing-box JSON config generation (`GenerateAndReload()` for Hetzner + `GenerateAndReloadRuVDS()` for the RuVDS mirror over SSH), subscription link generation (`GenerateLinkForInbound()`), traffic tracking via gRPC V2Ray Stats API, Hetzner Cloud Firewall (`firewall.go`), RuVDS iptables port forwarding via SSH (`portforward.go` + `portforward_nft.go`), connectivity checks (`network.go`), WireGuard tunnel RuVDS↔Hetzner (`wireguard.go`), sing-box mirror on RuVDS via SSH (`singboxruvds.go`), telemt mirror on RuVDS via SSH (`telemtruvds.go`), Xray finalmask sidecar on RuVDS via SSH (`xray.go` — pure config builder, `xrayruvds.go` — SSH mirror), XDNS channel on Hetzner (`xrayxdns.go` — pure builder, `xrayhetzner.go` — local deploy of `xray-xdns.service` on :53), health monitoring (`service/health/`), BitTorrent block (`torrentblock.go` — reject rules at the top of `route.rules` on both servers: sniffed protocol, tracker domains from the embedded `torrent_trackers.txt`, ports 6881-6889/6969/51413; `torrentguard.go` — nft table `inet vpnbot_torrent` that drops UDP DHT packets by payload prefix, persisted by `vpnbot-torrent-guard.service` (`PartOf=nftables.service`), installed idempotently on Hetzner and RuVDS by every `GenerateAndReload`; kill switch: `touch /etc/vpnbot/torrent-guard.disabled; nft delete table inet vpnbot_torrent`)
+- **`service/probe/`** — probe page for measurements from a user's network (`docs/probe-runbook.md`): link key (`key.go`, HMAC of `JWT_SECRET`), target list built from enabled inbounds (`targets.go`), report validation and storage (`report.go`, table `probe_results`), run verdict (`verdict.go`), per-operator summary (`summary.go`), embedded page and service worker (`page/`). The page only measures and sends raw numbers; every conclusion is made on the server
 - **`api/handlers/`** — REST handlers: auth, users, inbounds CRUD, stats, public subscription endpoints (`/sub/:token` for Hetzner, `/sub-ruvds/:token` for RuVDS)
 - **`api/middleware/`** — CORS, JWT Bearer auth, numeric `:id` guard
 - **`api/router/`** — Route registration under `/api` with auth group
@@ -114,6 +115,13 @@ Note: these are relevant only if `vpnbot` binary runs on that host. Currently `v
 - `RUVDS_SSH_PORT` — SSH port (default: 22)
 - `RUVDS_HOST_KEY` — pinned RuVDS host key, `ssh-ed25519 AAAA…`; required for any SSH to RuVDS (no insecure fallback)
 
+### Probe page (optional)
+
+- `PROBE_HOST` — site host that serves `/check/<key>/`. Empty = the whole feature answers 404 and the bot says it is off
+- `PROBE_ENTRY_HOSTS` — comma-separated names of entry addresses, one name per address (default: `PROBE_HOST` only)
+- `PROBE_TUNNEL_URL` — API base URL that is blocked from Russia; downloading from it proves a working VPN
+- `PROBE_TARGETS_PATH` — optional JSON file with extra targets, read on every request
+
 ## Production topology (2026-07-11)
 
 Two servers, complementary roles:
@@ -156,8 +164,10 @@ Route rule order is fixed by `routeRules()` (`service/localblock.go`) for both s
 ## API Structure
 
 - Public: `GET /sub/:token` (Hetzner-направленная, backward compat) — `GET /sub-ruvds/:token` (RuVDS-направленная)
+- Public probe page: `GET /check/:key/`, `/check/:key/sw.js`, `/check/:key/targets`, `POST /check/:key/report`, `GET /check/blob.bin` (256 KB download target). A wrong key, a non-active user or an empty `PROBE_HOST` gives 404. A channel counts as alive only after 200 KB (`probe.MinBytes`)
 - Auth: `POST /api/login` → JWT
 - Protected: `/api/users/*`, `/api/inbounds/*`, `/api/inbounds/validate-sni`, `/api/stats`, `POST /api/reload`
+- Probes: `GET /api/probes?days=7` — per-operator summary; the same summary in the bot: `/probes` (admin only). Users get their link with `/check`
 - Network: `/api/network/status`, `/api/network/firewall/*`, `/api/network/forwards/*`, `/api/network/ping`, `/api/network/check-all`
 - WireGuard: `/api/wireguard/{config,setup,restart,stop,status}` — управление wg-quick@wg0 на Hetzner
 - Sing-box RuVDS: `/api/singbox/ruvds/{setup,reload,start,stop,status,config}` — управление зеркалом sing-box на RuVDS через SSH

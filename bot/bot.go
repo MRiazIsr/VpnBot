@@ -62,6 +62,7 @@ func registerHandlers(b *tele.Bot) {
 
 	br := &broadcaster{} // одна рассылка за раз: и /broadcast, и рассылка о восстановлении
 	registerHealthHandlers(b, br)
+	registerProbeHandlers(b)
 
 	// Медленные перегенерации настроек идут в фоне, а не в обработчике нажатия.
 	apply := newApplier(func() error { return applyFull() }, func() error { return applyTelemt() })
