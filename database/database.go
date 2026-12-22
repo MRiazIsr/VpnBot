@@ -96,6 +96,27 @@ type ConnectionLog struct {
 	Reason    string    `json:"reason"`
 }
 
+// ProbeResult — один замер одной цели со страницы-зонда (service/probe).
+// Прогон — все строки с одним RunID. Адрес клиента не хранится: оператора
+// называет сам человек.
+type ProbeResult struct {
+	ID         uint      `gorm:"primaryKey" json:"id"`
+	RunID      string    `gorm:"uniqueIndex:idx_probe_run_target;not null" json:"run_id"`
+	TargetID   string    `gorm:"uniqueIndex:idx_probe_run_target;not null" json:"target_id"`
+	UserID     uint      `gorm:"index" json:"user_id"`
+	TakenAt    time.Time `gorm:"index" json:"taken_at"` // время на телефоне
+	ReceivedAt time.Time `json:"received_at"`           // время приёма: отчёт мог лежать в очереди
+	Operator   string    `json:"operator"`
+	NetType    string    `json:"net_type"`
+	Profile    string    `json:"profile"` // профиль VPN, если замер шёл через туннель
+	Mode       string    `json:"mode"`
+	Kind       string    `json:"kind"`
+	OK         bool      `json:"ok"`
+	Bytes      int64     `json:"bytes"`
+	Ms         int64     `json:"ms"`
+	Err        string    `json:"err"`
+}
+
 // TelemetConfig — настройки MTProto прокси (синглтон, одна запись)
 type TelemetConfig struct {
 	ID        uint           `gorm:"primaryKey" json:"id"`
@@ -300,7 +321,7 @@ func Init(path string) {
 	}
 
 	// Миграция схемы
-	err = DB.AutoMigrate(&User{}, &ConnectionLog{}, &InboundConfig{}, &TelemetConfig{}, &TelemetUser{}, &WireGuardConfig{}, &HealthConfig{}, &TrafficDaily{}, &InboundTrafficDaily{})
+	err = DB.AutoMigrate(&User{}, &ConnectionLog{}, &InboundConfig{}, &TelemetConfig{}, &TelemetUser{}, &WireGuardConfig{}, &HealthConfig{}, &TrafficDaily{}, &InboundTrafficDaily{}, &ProbeResult{})
 	if err != nil {
 		log.Fatal("Migration failed:", err)
 	}

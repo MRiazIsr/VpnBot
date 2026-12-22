@@ -55,6 +55,10 @@ jobs:
           EXIT2_SSH_KEY_PATH=/root/.ssh/ruvds_key
           EXIT2_SSH_PORT=22
           EXIT2_HOST_KEY=${{ secrets.EXIT2_HOST_KEY }}
+          PROBE_HOST=${{ secrets.PROBE_HOST }}
+          PROBE_ENTRY_HOSTS=${{ secrets.PROBE_ENTRY_HOSTS }}
+          PROBE_TUNNEL_URL=${{ secrets.PROBE_TUNNEL_URL }}
+          PROBE_TARGETS_PATH=/etc/vpnbot/probe-targets.json
           ENVEOF
           chmod 600 /opt/VpnBot/.env
           echo "Environment file written"

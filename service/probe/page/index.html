@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>Проверка связи</title>
+<style>
+  :root { color-scheme: light dark; --fg: #1b1f24; --bg: #ffffff; --muted: #57606a; --line: #d0d7de; --accent: #0b5cad; --on-accent: #ffffff; --warn-bg: #fff4d6; --warn-fg: #5c4300; }
+  @media (prefers-color-scheme: dark) {
+    :root { --fg: #e6edf3; --bg: #0f1419; --muted: #9aa6b2; --line: #2f3944; --accent: #6cb1ff; --on-accent: #0f1419; --warn-bg: #3d3000; --warn-fg: #ffe08a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 17px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--fg); background: var(--bg); }
+  main { max-width: 32rem; margin: 0 auto; padding: 1.25rem 1rem 3rem; }
+  h1 { font-size: 1.6rem; margin: .5rem 0 .75rem; }
+  h2 { font-size: 1.05rem; margin: 1.5rem 0 .5rem; }
+  p { margin: .5rem 0; }
+  .muted { color: var(--muted); }
+  .choices { display: flex; flex-wrap: wrap; gap: .5rem; }
+  button { font: inherit; min-height: 48px; padding: .5rem 1rem; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer; }
+  button[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 600; }
+  button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  button:disabled { opacity: .5; cursor: default; }
+  #go { width: 100%; margin-top: 1.5rem; background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; font-size: 1.1rem; }
+  .warn { background: var(--warn-bg); color: var(--warn-fg); padding: .75rem 1rem; border-radius: 10px; }
+  #status { min-height: 1.5em; margin-top: 1rem; font-weight: 600; }
+  #result { border-top: 1px solid var(--line); margin-top: 1.25rem; padding-top: .25rem; }
+  #result li { margin: .25rem 0; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Проверка связи</h1>
+  <p>Страница проверяет, какие адреса открываются в вашей сети. Проверка идёт 1–2 минуты и тратит до 5 МБ трафика.</p>
+
+  <h2 id="op-title">Ваш мобильный оператор</h2>
+  <div class="choices" id="ops" role="group" aria-labelledby="op-title"></div>
+
+  <h2 id="vpn-title">VPN в приложении сейчас</h2>
+  <div class="choices" id="vpn" role="group" aria-labelledby="vpn-title">
+    <button type="button" id="vpn-off" aria-pressed="false">Выключен</button>
+    <button type="button" id="vpn-on" aria-pressed="false">Включён</button>
+  </div>
+  <p class="muted">Чтобы проверить сеть оператора, выключите VPN. Чтобы проверить сам VPN, включите его.</p>
+
+  <p class="warn" id="wifi" role="alert" hidden>Сейчас включён Wi-Fi. Чтобы проверить мобильную сеть, выключите Wi-Fi и нажмите кнопку.</p>
+
+  <button id="go" type="button" disabled>Проверить</button>
+  <p id="status" role="status" aria-live="polite"></p>
+
+  <section id="ask" hidden>
+    <h2 id="ask-title">Какой сервер выбран в приложении?</h2>
+    <div class="choices" id="profiles" role="group" aria-labelledby="ask-title"></div>
+  </section>
+
+  <section id="result" hidden>
+    <h2>Результат</h2>
+    <ul id="lines"></ul>
+  </section>
+
+  <p class="muted" id="queue" aria-live="polite"></p>
+</main>
+<script>
+"use strict";
+// Страница только меряет и шлёт сырые числа. Выводы делает сервер.
+var STALL_MS = 10000, TOTAL_MS = 30000, REACH_MS = 8000;
+var LS = { op: "probe.op", cfg: "probe.targets", queue: "probe.queue" };
+var OPERATORS = ["МТС", "Билайн", "МегаФон", "T2", "Yota", "Другой"];
+var cfg = null, operator = "", vpn = null, busy = false;
+
+/*LOGIC_JS*/
+
+function $(id) { return document.getElementById(id); }
+function load(key, def) { try { var v = JSON.parse(localStorage.getItem(key)); return v == null ? def : v; } catch (e) { return def; } }
+function save(key, val) { try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) {} }
+function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+function nonce() { return Math.random().toString(36).slice(2, 12) + Date.now().toString(36); }
+function bust(url) { return url + (url.indexOf("?") < 0 ? "?" : "&") + "n=" + nonce(); }
+function say(text) { $("status").textContent = text; }
+function elapsed(t0) { return Math.round(performance.now() - t0); }
+
+// --- способы замера -------------------------------------------------------
+
+// Выкачка с подсчётом байт. Обрыв при STALL_MS без новых данных: так видна
+// заморозка, когда соединение держится, а данные не идут.
+async function measureBytes(url) {
+  var t0 = performance.now(), bytes = 0, err = "", ac = new AbortController();
+  var stall = setTimeout(function () { ac.abort(); }, STALL_MS);
+  var total = setTimeout(function () { ac.abort(); }, TOTAL_MS);
+  try {
+    var resp = await fetch(bust(url), { cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer", signal: ac.signal });
+    if (!resp.ok) {
+      err = "http " + resp.status;
+    } else if (resp.body && resp.body.getReader) {
+      var reader = resp.body.getReader();
+      for (;;) {
+        var chunk = await reader.read();
+        if (chunk.done) break;
+        bytes += chunk.value.length;
+        clearTimeout(stall);
+        stall = setTimeout(function () { ac.abort(); }, STALL_MS);
+      }
+    } else {
+      bytes = (await resp.arrayBuffer()).byteLength;
+    }
+  } catch (e) {
+    err = ac.signal.aborted ? "timeout" : String(e && e.name || "error");
+  }
+  clearTimeout(stall); clearTimeout(total);
+  return { ok: !err && bytes >= cfg.min_bytes, bytes: bytes, ms: elapsed(t0), err: err };
+}
+
+// Запрос без чтения ответа. reach: цель ответила. knock: сертификат у порта
+// чужой, запрос упадёт в любом случае — важен только отказ раньше тайм-аута.
+async function measureReach(url, knock) {
+  var t0 = performance.now(), ok = false, err = "", ac = new AbortController();
+  var timer = setTimeout(function () { ac.abort(); }, REACH_MS);
+  try {
+    await fetch(bust(url), { mode: "no-cors", cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer", signal: ac.signal });
+    ok = true;
+  } catch (e) {
+    if (ac.signal.aborted) { err = "timeout"; } else { err = "refused"; ok = knock; }
+  }
+  clearTimeout(timer);
+  return { ok: ok, bytes: 0, ms: elapsed(t0), err: err };
+}
+
+// Картинка загрузилась целиком: для чужих хостов, где нет CORS.
+function measureImg(url) {
+  return new Promise(function (resolve) {
+    var t0 = performance.now(), img = new Image(), finished = false;
+    function done(ok, err) { if (finished) return; finished = true; clearTimeout(timer); resolve({ ok: ok, bytes: 0, ms: elapsed(t0), err: err }); }
+    var timer = setTimeout(function () { img.src = ""; done(false, "timeout"); }, TOTAL_MS);
+    img.onload = function () { done(true, ""); };
+    img.onerror = function () { done(false, "error"); };
+    img.referrerPolicy = "no-referrer";
+    img.src = bust(url);
+  });
+}
+
+function measure(target) {
+  switch (target.mode) {
+    case "bytes": return measureBytes(target.url);
+    case "reach": return measureReach(target.url, false);
+    case "knock": return measureReach(target.url, true);
+    case "img":   return measureImg(target.url);
+  }
+  return Promise.resolve({ ok: false, bytes: 0, ms: 0, err: "unknown mode" });
+}
+
+// --- цели и отчёты --------------------------------------------------------
+
+async function loadTargets() {
+  var ac = new AbortController(), timer = setTimeout(function () { ac.abort(); }, REACH_MS);
+  try {
+    var resp = await fetch("targets", { cache: "no-store", signal: ac.signal });
+    if (resp.ok) { cfg = await resp.json(); save(LS.cfg, cfg); }
+  } catch (e) {}
+  clearTimeout(timer);
+  // Под белым списком сервер недоступен: берём список, сохранённый раньше.
+  if (!cfg) cfg = load(LS.cfg, null);
+}
+
+function showQueue() {
+  var left = queue.size();
+  $("queue").textContent = left ? "Не отправлено результатов: " + left + ". Они уйдут сами, когда появится связь — откройте эту страницу позже." : "";
+}
+
+// Отчёты лежат в памяти браузера, пока сервер их не примет.
+async function postReport(report) {
+  var ac = new AbortController(), timer = setTimeout(function () { ac.abort(); }, STALL_MS);
+  try {
+    var resp = await fetch("report", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(report), signal: ac.signal });
+    return resp.status;
+  } catch (e) {
+    return 0;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+var queue = createQueue(
+  { load: function () { return load(LS.queue, []); }, save: function (list) { save(LS.queue, list); } },
+  postReport,
+  function () { return Math.floor(Date.now() / 1000); });
+
+function flushQueue() { return queue.flush().then(showQueue, showQueue); }
+
+async function finish(report, lines) {
+  var sent = await queue.submit(report);
+  showQueue();
+  var ul = $("lines");
+  ul.textContent = "";
+  lines.push(sent ? "Результат отправлен. Спасибо!" : "Результат сохранён на телефоне.");
+  lines.forEach(function (text) { var li = document.createElement("li"); li.textContent = text; ul.appendChild(li); });
+  $("result").hidden = false;
+  say("Готово.");
+}
+
+function askProfile() {
+  return new Promise(function (resolve) {
+    var box = $("profiles");
+    box.textContent = "";
+    (cfg.profiles || []).concat(["Не знаю"]).forEach(function (name) {
+      var b = document.createElement("button");
+      b.type = "button"; b.textContent = name;
+      b.onclick = function () { $("ask").hidden = true; resolve(name === "Не знаю" ? "" : name); };
+      box.appendChild(b);
+    });
+    $("ask").hidden = false;
+    box.firstChild.focus();
+  });
+}
+
+async function run() {
+  if (busy || !operator || vpn === null) return;
+  busy = true;
+  $("go").disabled = true;
+  $("result").hidden = true;
+  try {
+    await runOnce();
+  } catch (e) {
+    say("Проверка прервалась. Нажмите «Проверить» ещё раз.");
+  } finally {
+    // Что бы ни случилось, кнопка должна вернуться: иначе помогает только перезагрузка.
+    busy = false;
+    enableGo();
+  }
+}
+
+async function runOnce() {
+  say("Готовлю проверку…");
+  await loadTargets();
+  if (!cfg || !cfg.targets) {
+    say("Нет связи с сервером. Откройте эту страницу один раз, когда интернет работает, и повторите.");
+    return;
+  }
+  var conn = navigator.connection || {};
+  var report = { run_id: nonce() + nonce(), taken_at: Math.floor(Date.now() / 1000), operator: operator, net_type: conn.type || "", profile: "", results: [] };
+
+  // Адрес туннеля из России закрыт: его выкачка доказывает работающий VPN. Обратное
+  // неверно — профиль с выходом в России до него не достаёт, — поэтому о VPN ещё и
+  // спрашиваем человека.
+  var tunnel = cfg.targets.filter(function (t) { return t.kind === "tunnel"; })[0];
+  if (!tunnel && vpn) {
+    say("Проверка VPN пока не настроена. Выключите VPN, выберите «Выключен» и повторите.");
+    return;
+  }
+  if (tunnel) {
+    say("Проверяю VPN…");
+    var tm = await measure(tunnel);
+    report.results.push({ id: tunnel.id, mode: tunnel.mode, kind: tunnel.kind, ok: tm.ok, bytes: tm.bytes, ms: tm.ms, err: tm.err });
+    if (tm.ok || vpn) {
+      // Через VPN прямые цели мерить бессмысленно: запросы пойдут в туннель.
+      say(tm.ok ? (vpn ? "VPN работает." : "Похоже, VPN включён.") : "VPN включён, но данные не идут.");
+      report.profile = await askProfile();
+      return finish(report, [tm.ok ? "VPN работает: данные идут."
+        : "VPN не пропускает данные. Если выбран российский сервер (RU), это нормально: через него эта проверка не работает."]);
+    }
+  }
+
+  var direct = await runDirect(
+    cfg.targets.filter(function (t) { return t.kind !== "tunnel"; }),
+    measure, sleep, cfg.pause_ms || 2000,
+    function (i, n) { say("Идёт проверка: " + i + " из " + n + ". Не закрывайте страницу."); });
+  report.results = report.results.concat(direct.results);
+
+  var lines = [];
+  if (!direct.ru && !direct.world && !direct.ownOK) lines.push("Интернет не отвечает.");
+  else if (direct.ru && !direct.world) lines.push("Похоже, включён режим «белых списков»: открываются только разрешённые сайты.");
+  else lines.push("Интернет работает.");
+  lines.push("Наши адреса: отвечают " + direct.ownOK + " из " + direct.ownAll + ".");
+  return finish(report, lines);
+}
+
+// --- запуск ---------------------------------------------------------------
+
+function pickOperator(name) {
+  if (name === "Другой") {
+    var typed = (prompt("Напишите название оператора") || "").trim();
+    if (!typed) return;
+    name = typed;
+  }
+  operator = name;
+  save(LS.op, operator);
+  drawOperators();
+  enableGo();
+}
+
+function pickVpn(on) {
+  vpn = on;
+  $("vpn-on").setAttribute("aria-pressed", String(on));
+  $("vpn-off").setAttribute("aria-pressed", String(!on));
+  enableGo();
+}
+
+function enableGo() { $("go").disabled = busy || !operator || vpn === null; }
+
+function drawOperators() {
+  var box = $("ops");
+  box.textContent = "";
+  var known = OPERATORS.indexOf(operator) >= 0 && operator !== "Другой";
+  OPERATORS.forEach(function (name) {
+    var b = document.createElement("button");
+    var own = name === "Другой" && operator && !known;
+    b.type = "button";
+    b.textContent = own ? "Другой: " + operator : name;
+    b.setAttribute("aria-pressed", String(name === operator || own));
+    b.onclick = function () { pickOperator(name); };
+    box.appendChild(b);
+  });
+}
+
+function checkWifi() {
+  var conn = navigator.connection;
+  $("wifi").hidden = !(conn && conn.type === "wifi");
+}
+
+operator = load(LS.op, "");
+drawOperators();
+$("vpn-on").onclick = function () { pickVpn(true); };
+$("vpn-off").onclick = function () { pickVpn(false); };
+enableGo();
+$("go").onclick = run;
+checkWifi();
+if (navigator.connection && navigator.connection.addEventListener) navigator.connection.addEventListener("change", checkWifi);
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(function () {});
+flushQueue();
+addEventListener("online", flushQueue);
+setInterval(flushQueue, 60000);
+</script>
+</body>
+</html>
