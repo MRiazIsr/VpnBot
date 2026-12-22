@@ -140,8 +140,10 @@ func TestBuildXrayRuVDSConfig_EntryInbounds(t *testing.T) {
 	if tcp.StreamSettings.Network != "tcp" || len(tcp.Settings.Clients) != 2 || tcp.Settings.Clients[1].Flow != "xtls-rprx-vision" || tcp.Settings.Clients[1].Email != "bob" {
 		t.Fatalf("tcp inbound must carry Vision for every user: %+v", tcp)
 	}
-	if _, hasAccess := c.Log["access"]; hasAccess {
-		t.Fatal("no access log on the Russian node: it would record who visited what")
+	// Без "access" Xray пишет каждое соединение в stdout, то есть в journald:
+	// адрес клиента, сайт и имя пользователя (найдено на проде 22.12.2026).
+	if c.Log["access"] != "none" {
+		t.Fatalf("access log must be switched off explicitly on the Russian node, got %v", c.Log["access"])
 	}
 }
 

@@ -76,6 +76,7 @@ client → Xray on RuVDS ─┬─ geosite:category-ru, geoip:ru → sing-box on
 - Such inbounds are skipped by both sing-box generators (`servedBySingBox()`), exist only on RuVDS (`PortCheck.RuVDSOnly`: health does not compare them with Hetzner) and their ports are opened by `POST /api/xray/ruvds/setup`.
 - Server prerequisites outside vpnbot: a SOCKS inbound `127.0.0.1:11070` → `sel-vless` in `/etc/sing-box-relay/config.json` on RuVDS; `127.0.0.1:2070` in `PermitOpen` of `/etc/ssh/sshd_config.d/60-backhaul.conf` on Hetzner (emergency SSH leg).
 - Any change of users restarts Xray (it has no hot reload): sessions of people on these inbounds drop for a second.
+- Xray on RuVDS runs with `"access": "none"` (`xrayRuVDSLog`). Without it Xray writes every connection (client address, site, username) to journald; `loglevel` does not control that.
 
 ## Environment Variables
 

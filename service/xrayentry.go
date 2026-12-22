@@ -207,8 +207,7 @@ func buildXrayRuVDSConfig(inbounds []database.InboundConfig, users []database.Us
 	)
 
 	cfg := map[string]any{
-		// Без access-журнала: на российском узле не пишем, кто куда ходил.
-		"log":   map[string]any{"loglevel": "warning"},
+		"log":   xrayRuVDSLog,
 		"stats": map[string]any{},
 		"api":   map[string]any{"tag": "api", "services": []string{"StatsService"}},
 		"policy": map[string]any{

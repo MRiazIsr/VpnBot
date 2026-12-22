@@ -46,6 +46,25 @@ func TestBuildXrayConfig_NoMaskInbounds(t *testing.T) {
 	}
 }
 
+// Маска тоже стоит на RuVDS: без "access": "none" Xray пишет в journald адрес
+// каждого клиента.
+func TestBuildXrayConfig_AccessLogOff(t *testing.T) {
+	inner, mask := maskFixture()
+	out, err := buildXrayConfig([]database.InboundConfig{inner, mask})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		Log map[string]any `json:"log"`
+	}
+	if err := json.Unmarshal(out, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Log["access"] != "none" {
+		t.Fatalf("access log must be switched off explicitly, got %v", cfg.Log["access"])
+	}
+}
+
 func TestBuildXrayConfig_SingleMask(t *testing.T) {
 	inner, mask := maskFixture()
 	out, err := buildXrayConfig([]database.InboundConfig{inner, mask})

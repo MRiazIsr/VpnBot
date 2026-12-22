@@ -37,8 +37,14 @@ func ValidateMaskJSON(s string) error {
 }
 
 type xrayLog struct {
+	Access   string `json:"access,omitempty"`
 	Loglevel string `json:"loglevel"`
 }
+
+// xrayRuVDSLog — журнал Xray на российском узле. "access": "none" обязателен:
+// без него Xray пишет в stdout (journald) каждое соединение — адрес клиента,
+// сайт и имя пользователя. loglevel на это не влияет.
+var xrayRuVDSLog = xrayLog{Access: "none", Loglevel: "warning"}
 
 type xrayDokodemoSettings struct {
 	Address string `json:"address"`
@@ -91,7 +97,7 @@ func findMaskInner(mask database.InboundConfig, inbounds []database.InboundConfi
 // nil, nil — если mask-инбаундов нет (сервис на RuVDS надо остановить).
 func buildXrayConfig(inbounds []database.InboundConfig) ([]byte, error) {
 	cfg := xrayConfig{
-		Log:       xrayLog{Loglevel: "warning"},
+		Log:       xrayRuVDSLog,
 		Inbounds:  []xrayInbound{},
 		Outbounds: []xrayOutbound{{Protocol: "freedom", Tag: "direct"}},
 	}
