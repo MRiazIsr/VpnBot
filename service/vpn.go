@@ -780,12 +780,10 @@ func GenerateLinkForInbound(ib database.InboundConfig, user database.User, serve
 		return generateShadowTLSLink(ib, user, serverAddr)
 	}
 
-	// "chrome", а не "random": random заставляет uTLS выбирать профиль
-	// случайно, включая редкие и устаревшие, — по такому ClientHello клиент
-	// выделяется вместо того, чтобы слиться с обычным браузерным трафиком.
+	// Почему именно это значение — см. database.DefaultFingerprint.
 	fingerprint := ib.Fingerprint
 	if fingerprint == "" {
-		fingerprint = "chrome"
+		fingerprint = database.DefaultFingerprint
 	}
 
 	switch ib.Protocol {

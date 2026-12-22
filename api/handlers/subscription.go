@@ -12,6 +12,7 @@ import (
 )
 
 // inSubscription — попадает ли инбаунд в подписки /sub и /sub-ruvds.
+// Скрытые (Hidden) не попадают никуда: ни сюда, ни в бот.
 // Не попадают (но остаются в боте):
 //   - mask и xdns: ссылку с fm / JSON-конфиг понимают только Xray-клиенты
 //     (v2rayNG/Happ/Streisand), у части базы Hiddify — строку в подписке они
@@ -19,6 +20,9 @@ import (
 //   - инбаунды с выходом direct (RU*): российский IP, Instagram/WhatsApp/
 //     Telegram через них не работают, а пользователь видит «VPN сломан».
 func inSubscription(ib database.InboundConfig) bool {
+	if ib.Hidden {
+		return false
+	}
 	if ib.Protocol == "mask" || ib.Protocol == "xdns" {
 		return false
 	}

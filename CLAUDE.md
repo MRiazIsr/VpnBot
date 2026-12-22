@@ -60,6 +60,8 @@ Drives both sing-box config generation and subscription links. Key fields:
 - `RealityPrivateKey`, `RealityPublicKey`, `RealityShortIDs`, `Fingerprint`: per-inbound Reality keys + uTLS fingerprint (`"chrome"` for DPI-resistant handshake)
 - `ShadowTLSPassword`, `ShadowTLSVersion`, `CoverDomain`, `InnerMethod`, `InnerPassword`: ShadowTLS-only fields (Protocol="shadowtls")
 - `IsBuiltin`: `true` for original seed configs — cannot be deleted via API, only disabled
+- `Hidden`: the inbound keeps running on the servers but is not offered to people — excluded from `/sub`, `/sub-ruvds` and the bot's connect menu. Used to retire a profile without cutting off its current users; disable (`Enabled=false`) later
+- `Fingerprint` default is `database.DefaultFingerprint` (`"firefox"`); `"random"` and empty values are migrated to it at start, an explicit value is left alone
 
 ## Environment Variables
 

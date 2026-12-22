@@ -413,7 +413,7 @@ func TestGenerateLinkForInbound_ShadowTLS(t *testing.T) {
 // Пустой Fingerprint у Reality-инбаунда должен давать fp=chrome: "random"
 // заставляет uTLS выбирать профиль случайно, включая редкие и устаревшие,
 // что само по себе выделяет клиента.
-func TestGenerateLinkForInbound_DefaultFingerprintIsChrome(t *testing.T) {
+func TestGenerateLinkForInbound_DefaultFingerprintIsFirefox(t *testing.T) {
 	ib := database.InboundConfig{
 		Tag:              "DE-TCP",
 		Protocol:         "vless",
@@ -427,8 +427,8 @@ func TestGenerateLinkForInbound_DefaultFingerprintIsChrome(t *testing.T) {
 	}
 	user := database.User{Username: "alice", UUID: "550e8400-e29b-41d4-a716-446655440000"}
 	link := GenerateLinkForInbound(ib, user, "cdn.moskva.live")
-	if !strings.Contains(link, "fp=chrome") {
-		t.Fatalf("expected fp=chrome for unset fingerprint, got %s", link)
+	if !strings.Contains(link, "fp=firefox") {
+		t.Fatalf("expected fp=firefox for unset fingerprint, got %s", link)
 	}
 }
 

@@ -206,9 +206,7 @@ func registerHandlers(b *tele.Bot) {
 			return c.Send("❌ Пользователь не найден.")
 		}
 
-		var inbounds []database.InboundConfig
-		database.DB.Where("enabled = ?", true).Order("sort_order").Find(&inbounds)
-
+		inbounds := connectableInbounds()
 		if len(inbounds) == 0 {
 			return c.Send("⚠️ Нет доступных подключений.")
 		}
@@ -792,4 +790,12 @@ func trafficInboundsMsg() string {
 		fmt.Fprintf(&sb, "%s — %s\n", d, formatBytes(byDay[d]))
 	}
 	return sb.String()
+}
+
+// connectableInbounds — входы для меню подключения: включённые и не скрытые,
+// в порядке sort_order.
+func connectableInbounds() []database.InboundConfig {
+	var inbounds []database.InboundConfig
+	database.DB.Where("enabled = ? AND hidden = ?", true, false).Order("sort_order").Find(&inbounds)
+	return inbounds
 }

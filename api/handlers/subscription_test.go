@@ -16,6 +16,8 @@ func TestInSubscription(t *testing.T) {
 		{database.InboundConfig{Tag: "RU-STLS", Protocol: "shadowtls", ExitOutbound: "direct"}, false},
 		{database.InboundConfig{Tag: "RU-MASK", Protocol: "mask"}, false},
 		{database.InboundConfig{Tag: "XDNS", Protocol: "xdns"}, false},
+		// Скрытый вход работает на сервере, но новым людям не выдаётся.
+		{database.InboundConfig{Tag: "DE-H2", Protocol: "vless", Hidden: true}, false},
 	}
 	for _, c := range cases {
 		if got := inSubscription(c.ib); got != c.want {

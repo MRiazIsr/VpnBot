@@ -35,50 +35,50 @@ func fingerprintOf(t *testing.T, tag string) string {
 	return ib.Fingerprint
 }
 
-func TestMigrateFingerprintToChrome_UpdatesRandomAndEmpty(t *testing.T) {
+func TestMigrateFingerprintDefault_UpdatesRandomAndEmpty(t *testing.T) {
 	newTestDB(t)
 	DB.Create(&InboundConfig{Tag: "DE-TCP", TLSType: "reality", Fingerprint: "random"})
 	DB.Create(&InboundConfig{Tag: "DE-WL", TLSType: "reality", Fingerprint: ""})
 
-	migrateFingerprintToChrome()
+	migrateFingerprintDefault()
 
-	if got := fingerprintOf(t, "DE-TCP"); got != "chrome" {
-		t.Fatalf("random must become chrome, got %q", got)
+	if got := fingerprintOf(t, "DE-TCP"); got != "firefox" {
+		t.Fatalf("random must become firefox, got %q", got)
 	}
-	if got := fingerprintOf(t, "DE-WL"); got != "chrome" {
-		t.Fatalf("empty must become chrome, got %q", got)
+	if got := fingerprintOf(t, "DE-WL"); got != "firefox" {
+		t.Fatalf("empty must become firefox, got %q", got)
 	}
 }
 
-func TestMigrateFingerprintToChrome_LeavesExplicitChoiceAlone(t *testing.T) {
+func TestMigrateFingerprintDefault_LeavesExplicitChoiceAlone(t *testing.T) {
 	newTestDB(t)
-	DB.Create(&InboundConfig{Tag: "DE-FF", TLSType: "reality", Fingerprint: "firefox"})
+	DB.Create(&InboundConfig{Tag: "DE-FF", TLSType: "reality", Fingerprint: "chrome"})
 
-	migrateFingerprintToChrome()
+	migrateFingerprintDefault()
 
-	if got := fingerprintOf(t, "DE-FF"); got != "firefox" {
+	if got := fingerprintOf(t, "DE-FF"); got != "chrome" {
 		t.Fatalf("explicit fingerprint must survive, got %q", got)
 	}
 }
 
 // Fingerprint осмыслен только для Reality: у сертификатных инбаундов (hysteria2)
 // он в ссылку не попадает, и трогать его незачем.
-func TestMigrateFingerprintToChrome_SkipsNonReality(t *testing.T) {
+func TestMigrateFingerprintDefault_SkipsNonReality(t *testing.T) {
 	newTestDB(t)
 	DB.Create(&InboundConfig{Tag: "hy2-in", TLSType: "certificate", Fingerprint: "random"})
 
-	migrateFingerprintToChrome()
+	migrateFingerprintDefault()
 
 	if got := fingerprintOf(t, "hy2-in"); got != "random" {
 		t.Fatalf("non-reality inbound must be untouched, got %q", got)
 	}
 }
 
-func TestMigrateFingerprintToChrome_IsIdempotent(t *testing.T) {
+func TestMigrateFingerprintDefault_IsIdempotent(t *testing.T) {
 	newTestDB(t)
 	DB.Create(&InboundConfig{Tag: "DE-TCP", TLSType: "reality", Fingerprint: "random"})
 
-	migrateFingerprintToChrome()
+	migrateFingerprintDefault()
 	var second int64
 	DB.Model(&InboundConfig{}).
 		Where("tls_type = ? AND fingerprint IN ?", "reality", []string{"", "random"}).

@@ -239,7 +239,14 @@ type InboundConfig struct {
 	Enabled       bool   `gorm:"default:true" json:"enabled"`
 	IsBuiltin     bool   `gorm:"default:false" json:"is_builtin"`
 	SortOrder     int    `gorm:"default:0" json:"sort_order"`
-	ExitOutbound  string `json:"exit_outbound"` // "" (=route.final) | "direct" | "wg-out"
+	// Hidden — вход работает на сервере, но людям не выдаётся: его нет ни в
+	// подписке, ни в меню бота. Так профиль убирают без обрыва у тех, кто им
+	// уже пользуется; выключают вход (Enabled) позже.
+	// shortcut: снять признак через PUT /api/inbounds/:id нельзя — Updates(struct)
+	// пропускает false; когда признак появится в панели, нужен переключатель
+	// по образцу /toggle.
+	Hidden       bool   `gorm:"default:false" json:"hidden"`
+	ExitOutbound string `json:"exit_outbound"` // "" (=route.final) | "direct" | "wg-out"
 
 	ServerAddress string `json:"server_address"` // Адрес для ссылок (домен или IP). Пусто = SERVER_IP
 	// EntryAddresses — адреса входа через запятую. Если задано, подписка выдаёт
@@ -298,7 +305,7 @@ func Init(path string) {
 	migrateRealityKeysFromSettings()
 
 	// Идемпотентная миграция: uTLS-фингерпринт random -> chrome
-	migrateFingerprintToChrome()
+	migrateFingerprintDefault()
 
 	// 1. Инициализация твоего существующего юзера MRiaz
 	var oldUser User
@@ -343,7 +350,7 @@ func Init(path string) {
 				RealityPrivateKey: realityPriv,
 				RealityPublicKey:  realityPub,
 				RealityShortIDs:   realityShortIDs,
-				Fingerprint:       "chrome",
+				Fingerprint:       DefaultFingerprint,
 			},
 			{
 				Tag:               "vless-in-h2",
@@ -362,7 +369,7 @@ func Init(path string) {
 				RealityPrivateKey: realityPriv,
 				RealityPublicKey:  realityPub,
 				RealityShortIDs:   realityShortIDs,
-				Fingerprint:       "chrome",
+				Fingerprint:       DefaultFingerprint,
 			},
 			{
 				Tag:         "hy2-in",
@@ -398,7 +405,7 @@ func Init(path string) {
 				RealityPrivateKey: realityPriv,
 				RealityPublicKey:  realityPub,
 				RealityShortIDs:   realityShortIDs,
-				Fingerprint:       "chrome",
+				Fingerprint:       DefaultFingerprint,
 			},
 		}
 		for _, ib := range builtins {
@@ -428,7 +435,7 @@ func Init(path string) {
 				RealityPrivateKey: "REPLACE_ME_VIA_API",
 				RealityPublicKey:  "REPLACE_ME_VIA_API",
 				RealityShortIDs:   JSONStringArray{"REPLACE_ME"},
-				Fingerprint:       "chrome",
+				Fingerprint:       DefaultFingerprint,
 			},
 			{
 				Tag:               "vless-direct-tcp",
@@ -448,7 +455,7 @@ func Init(path string) {
 				RealityPrivateKey: "REPLACE_ME_VIA_API",
 				RealityPublicKey:  "REPLACE_ME_VIA_API",
 				RealityShortIDs:   JSONStringArray{"REPLACE_ME"},
-				Fingerprint:       "chrome",
+				Fingerprint:       DefaultFingerprint,
 			},
 		}
 		for _, ib := range directExits {
@@ -534,7 +541,7 @@ func migrateRealityKeysFromSettings() {
 
 	fingerprint := result.Fingerprint
 	if fingerprint == "" {
-		fingerprint = "chrome"
+		fingerprint = DefaultFingerprint
 	}
 
 	log.Println("Migration: copying Reality keys from system_settings to inbound_configs...")
@@ -548,8 +555,16 @@ func migrateRealityKeysFromSettings() {
 		})
 }
 
-// migrateFingerprintToChrome переводит Reality-инбаунды с "random" (и с пустым
-// значением) на "chrome". Идемпотентна: повторный запуск не находит строк.
+// DefaultFingerprint — отпечаток uTLS для ссылок, если у входа он не задан.
+// "firefox", а не "chrome": по замеру на Xray 26.3.27 с chrome имя сервера
+// (SNI) в половине случаев уезжает во второй TCP-сегмент, с firefox всегда
+// остаётся в первом. "random" не годится совсем: даёт редкие и невозможные
+// сочетания расширений, по которым клиент выделяется.
+const DefaultFingerprint = "firefox"
+
+// migrateFingerprintDefault переводит Reality-инбаунды с "random" и с пустого
+// значения на DefaultFingerprint. Явно заданный отпечаток не трогает.
+// Идемпотентна: повторный запуск не находит строк.
 //
 // Правки сида на прод не влияют — сид выполняется только на пустой таблице, а
 // боевые записи заведены давно. Поэтому значение меняется здесь.
@@ -557,12 +572,12 @@ func migrateRealityKeysFromSettings() {
 // Fingerprint не попадает в конфиг sing-box, только в параметр fp= подписочной
 // ссылки, поэтому правка не рвёт установленные соединения: клиенты подхватят
 // её при очередном обновлении подписки.
-func migrateFingerprintToChrome() {
+func migrateFingerprintDefault() {
 	res := DB.Model(&InboundConfig{}).
 		Where("tls_type = ? AND fingerprint IN ?", "reality", []string{"", "random"}).
-		Update("fingerprint", "chrome")
+		Update("fingerprint", DefaultFingerprint)
 	if res.Error != nil {
-		log.Println("Migration: fingerprint -> chrome failed:", res.Error)
+		log.Println("Migration: fingerprint default failed:", res.Error)
 		return
 	}
 	if res.RowsAffected > 0 {
