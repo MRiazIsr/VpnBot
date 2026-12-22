@@ -3,6 +3,7 @@ package middleware
 import (
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -46,6 +47,20 @@ func Auth(jwtSecret []byte) gin.HandlerFunc {
 			return
 		}
 
+		c.Next()
+	}
+}
+
+// NumericID отсекает нечисловой :id. GORM трактует строку в First(&x, id)
+// как SQL-условие, поэтому до обработчиков доходит только номер записи.
+func NumericID() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if id, ok := c.Params.Get("id"); ok {
+			if _, err := strconv.ParseUint(id, 10, 32); err != nil {
+				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "Invalid id"})
+				return
+			}
+		}
 		c.Next()
 	}
 }

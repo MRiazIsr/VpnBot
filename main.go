@@ -74,6 +74,11 @@ func main() {
 	}
 
 	r := gin.Default()
+	// Перед API стоит только Caddy на этой же машине: адрес клиента берём из
+	// его заголовка, а не из заголовка, который прислал сам клиент.
+	if err := r.SetTrustedProxies([]string{"127.0.0.1"}); err != nil {
+		log.Fatal(err)
+	}
 	router.SetupRouter(r, jwtSecret)
 
 	// Только loopback: снаружи API отдаёт Caddy. На всех адресах его достал бы

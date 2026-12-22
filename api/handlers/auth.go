@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"crypto/subtle"
 	"net/http"
 	"os"
 	"time"
@@ -14,7 +15,14 @@ type LoginRequest struct {
 }
 
 func Login(jwtSecret []byte) gin.HandlerFunc {
+	limiter := newLoginLimiter()
 	return func(c *gin.Context) {
+		ip := c.ClientIP()
+		if limiter.blocked(ip, time.Now()) {
+			c.JSON(http.StatusTooManyRequests, gin.H{"error": "Too many failed attempts, try again later"})
+			return
+		}
+
 		var loginReq LoginRequest
 		if err := c.ShouldBindJSON(&loginReq); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request"})
@@ -27,7 +35,8 @@ func Login(jwtSecret []byte) gin.HandlerFunc {
 			return
 		}
 
-		if loginReq.Password != adminPassword {
+		if subtle.ConstantTimeCompare([]byte(loginReq.Password), []byte(adminPassword)) != 1 {
+			limiter.fail(ip, time.Now())
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid password"})
 			return
 		}

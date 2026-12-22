@@ -31,7 +31,7 @@ VPN management system: Go backend + Telegram bot + Next.js admin panel.
 - **`database/`** — GORM models (`User`, `InboundConfig`, `ConnectionLog`, `WireGuardConfig`, `TelemetConfig`), SQLite init with auto-migration and seed data
 - **`service/`** — sing-box JSON config generation (`GenerateAndReload()` for Hetzner + `GenerateAndReloadRuVDS()` for the RuVDS mirror over SSH), subscription link generation (`GenerateLinkForInbound()`), traffic tracking via gRPC V2Ray Stats API, Hetzner Cloud Firewall (`firewall.go`), RuVDS iptables port forwarding via SSH (`portforward.go` + `portforward_nft.go`), connectivity checks (`network.go`), WireGuard tunnel RuVDS↔Hetzner (`wireguard.go`), sing-box mirror on RuVDS via SSH (`singboxruvds.go`), telemt mirror on RuVDS via SSH (`telemtruvds.go`), Xray finalmask sidecar on RuVDS via SSH (`xray.go` — pure config builder, `xrayruvds.go` — SSH mirror), XDNS channel on Hetzner (`xrayxdns.go` — pure builder, `xrayhetzner.go` — local deploy of `xray-xdns.service` on :53), health monitoring (`service/health/`), BitTorrent block (`torrentblock.go` — reject rules at the top of `route.rules` on both servers: sniffed protocol, tracker domains from the embedded `torrent_trackers.txt`, ports 6881-6889/6969/51413; `torrentguard.go` — nft table `inet vpnbot_torrent` that drops UDP DHT packets by payload prefix, persisted by `vpnbot-torrent-guard.service` (`PartOf=nftables.service`), installed idempotently on Hetzner and RuVDS by every `GenerateAndReload`; kill switch: `touch /etc/vpnbot/torrent-guard.disabled; nft delete table inet vpnbot_torrent`)
 - **`api/handlers/`** — REST handlers: auth, users, inbounds CRUD, stats, public subscription endpoints (`/sub/:token` for Hetzner, `/sub-ruvds/:token` for RuVDS)
-- **`api/middleware/`** — CORS and JWT Bearer auth
+- **`api/middleware/`** — CORS, JWT Bearer auth, numeric `:id` guard
 - **`api/router/`** — Route registration under `/api` with auth group
 - **`bot/`** — Telegram bot (telebot.v3) with dynamic connection buttons from DB, QR codes; if Telegram is unreachable the bot does not crash the process but reconnects with a growing pause; traffic accounting starts from `main.go`
 
@@ -121,6 +121,8 @@ Unit tests in `service/vpn_test.go` cover config generation (routing, multiplex,
 
 Manual verification remains critical for changes affecting sing-box behavior — after `POST /api/reload`, `journalctl -u sing-box -n 20` and `sing-box check -c /etc/sing-box/config.json` should be inspected. Generated sing-box configs (Hetzner and RuVDS) are written to `config.json.new` and validated with `sing-box check` before replacing the live file; a rejected config leaves the running one untouched and `POST /api/reload` returns 500 with the checker output. Runtime errors after a valid reload (SIGHUP is async) are still only visible in journalctl. Protocols served by Xray, not sing-box (`mask`, `xdns`), must be excluded via `servedBySingBox()`.
 
+Route rule order is fixed by `routeRules()` (`service/localblock.go`) for both servers: torrent block, then `resolve` + reject of loopback/private destinations, then per-inbound rules. A per-inbound rule ends rule evaluation, so nothing that must apply to every client may come after it. Without `resolve` the private-address reject is bypassed by a name (`localhost`). Public addresses of the servers stay reachable on purpose: clients refresh the subscription through the VPN.
+
 ## API Structure
 
 - Public: `GET /sub/:token` (Hetzner-направленная, backward compat) — `GET /sub-ruvds/:token` (RuVDS-направленная)
@@ -133,7 +135,7 @@ Manual verification remains critical for changes affecting sing-box behavior —
 - Xray RuVDS: `/api/xray/ruvds/{setup,reload,start,stop,status,config,logs}` — Xray finalmask sidecar on RuVDS (pinned `service.XrayVersion`). `reload` = the same as singbox reload (sing-box first, then Xray; Xray has no hot reload, the service is restarted). Adding a new mask inbound after the initial setup requires calling `POST /api/xray/ruvds/setup` again (idempotent) to open its port in ufw.
 - Xray XDNS (Hetzner): `/api/xray/xdns/{setup,reload,start,stop,status,config,logs}` — local Xray on :53. `setup` requires port 53 free (stop slipstream first — see docs/xdns-runbook.md).
 
-Server listens on `:8085` (proxied via Caddy on `<API_DOMAIN>:8443`).
+Server listens on `127.0.0.1:8085` only (proxied via Caddy on `<API_DOMAIN>:8443`); `/api/login` locks an address out for 15 minutes after 5 failures; a non-numeric `:id` is rejected with 400 before any handler.
 
 ## Language
 

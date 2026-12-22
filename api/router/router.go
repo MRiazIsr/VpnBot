@@ -28,7 +28,7 @@ func SetupRouter(r *gin.Engine, jwtSecret []byte) {
 		api.POST("/login", handlers.Login(jwtSecret))
 
 		auth := api.Group("/")
-		auth.Use(middleware.Auth(jwtSecret))
+		auth.Use(middleware.Auth(jwtSecret), middleware.NumericID())
 		{
 			// Users
 			auth.GET("/users", handlers.GetUsers())
