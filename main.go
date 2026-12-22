@@ -20,10 +20,15 @@ func main() {
 	if os.Getenv("SERVER_IP") == "" {
 		log.Fatal("SERVER_IP is required (see .env.example)")
 	}
+	// До любых побочных действий: иначе цикл перезапусков дёргал бы sing-box.
+	jwtSecret, err := router.JWTSecret()
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	database.Init("vpn.db")
 
-	err := service.GenerateAndReload()
+	err = service.GenerateAndReload()
 	if err != nil {
 		log.Println("Error generating initial config:", err)
 	}
@@ -69,7 +74,7 @@ func main() {
 	}
 
 	r := gin.Default()
-	router.SetupRouter(r)
+	router.SetupRouter(r, jwtSecret)
 
 	log.Println("Server starting on :8085")
 	if err := r.Run(":8085"); err != nil {

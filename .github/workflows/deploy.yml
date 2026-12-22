@@ -39,6 +39,7 @@ jobs:
           BOT_TOKEN=${{ secrets.BOT_TOKEN }}
           ADMIN_ID=${{ secrets.ADMIN_ID }}
           ADMIN_PASSWORD=${{ secrets.ADMIN_PASSWORD }}
+          JWT_SECRET=${{ secrets.JWT_SECRET }}
           SERVER_DOMAIN=${{ secrets.SERVER_DOMAIN }}
           SERVER_IP=${{ secrets.HETZNER_HOST }}
           HETZNER_API_TOKEN=${{ secrets.HETZNER_API_TOKEN }}

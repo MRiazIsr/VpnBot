@@ -1,6 +1,7 @@
 package router
 
 import (
+	"errors"
 	"os"
 	"vpnbot/api/handlers"
 	"vpnbot/api/middleware"
@@ -8,11 +9,17 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func SetupRouter(r *gin.Engine) {
-	jwtSecret := []byte(os.Getenv("JWT_SECRET"))
-	if len(jwtSecret) == 0 {
-		jwtSecret = []byte("default-secret-key-change-me")
+// JWTSecret читает секрет подписи токенов из окружения. Запасного значения в
+// коде нет: с ним админский токен выпустил бы любой, кто читал репозиторий.
+func JWTSecret() ([]byte, error) {
+	secret := os.Getenv("JWT_SECRET")
+	if len(secret) < 32 {
+		return nil, errors.New("JWT_SECRET is required and must be at least 32 bytes (see .env.example)")
 	}
+	return []byte(secret), nil
+}
+
+func SetupRouter(r *gin.Engine, jwtSecret []byte) {
 
 	r.Use(middleware.CORS())
 
