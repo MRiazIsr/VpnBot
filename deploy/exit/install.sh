@@ -258,6 +258,9 @@ Match User ${SSH_USER}
     ForceCommand /usr/sbin/nologin
     ClientAliveInterval 15
     ClientAliveCountMax 3
+# Закрываем блок: файлы sshd_config.d, идущие по алфавиту после этого, должны
+# остаться общими настройками, а не настройками ${SSH_USER}.
+Match all
 EOF
 if ! sshd -t; then
   if [[ -e "$STATE/60-backhaul.conf.prev" ]]; then cp -p "$STATE/60-backhaul.conf.prev" "$SSHD_DROPIN"; else rm -f "$SSHD_DROPIN"; fi
