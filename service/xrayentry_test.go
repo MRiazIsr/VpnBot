@@ -371,3 +371,103 @@ func TestWithoutInboundStat_DropsOnlyThatInbound(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+// Пользователей добавляют через API Xray (`xray api adu`), а не перезапуском:
+// для этого в конфиге должен быть включён HandlerService.
+func TestBuildXrayRuVDSConfig_EnablesUserAPI(t *testing.T) {
+	inbounds, users := xrayEntryFixture()
+	raw, err := buildXrayRuVDSConfig(inbounds, users, "11111111-2222-4333-8444-555555555555")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c struct {
+		API struct {
+			Services []string `json:"services"`
+		} `json:"api"`
+	}
+	if err := json.Unmarshal(raw, &c); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(c.API.Services, ",") != "HandlerService,StatsService" {
+		t.Fatalf("api services = %v, want HandlerService and StatsService", c.API.Services)
+	}
+}
+
+func xrayConfigFor(t *testing.T, inbounds []database.InboundConfig, users []database.User) []byte {
+	t.Helper()
+	raw, err := buildXrayRuVDSConfig(inbounds, users, "11111111-2222-4333-8444-555555555555")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// Новый пользователь — единственное отличие конфигов: Xray не перезапускаем,
+// а файл для `xray api adu` несёт только его, по одному разу на каждый вход.
+func TestXrayAddedUsers_NewUserOnly(t *testing.T) {
+	inbounds, users := xrayEntryFixture()
+	carol := database.User{Username: "carol", UUID: "7c9e6679-7425-40de-944b-e07fc1f90ae7"}
+	add, n, ok := xrayAddedUsers(xrayConfigFor(t, inbounds, users), xrayConfigFor(t, inbounds, append(users, carol)))
+	if !ok || n != 2 {
+		t.Fatalf("ok=%v n=%d, want a hot add of 2 clients (one per Xray inbound)", ok, n)
+	}
+	c := parseXray(t, add)
+	if len(c.Inbounds) != 2 {
+		t.Fatalf("adu file must list both Xray inbounds and nothing else, got %d", len(c.Inbounds))
+	}
+	for _, ib := range c.Inbounds {
+		if ib.Protocol != "vless" || ib.Port == 0 || len(ib.Settings.Clients) != 1 ||
+			ib.Settings.Clients[0].ID != carol.UUID || ib.Settings.Clients[0].Email != "carol" {
+			t.Fatalf("inbound %q must carry only the new user: %+v", ib.Tag, ib)
+		}
+		if wantFlow := map[string]string{"RU-X-TCP": "xtls-rprx-vision"}[ib.Tag]; ib.Settings.Clients[0].Flow != wantFlow {
+			t.Fatalf("inbound %q: flow = %q, want %q", ib.Tag, ib.Settings.Clients[0].Flow, wantFlow)
+		}
+	}
+	if strings.Contains(string(add), users[0].UUID) || strings.Contains(string(add), "priv-x") {
+		t.Fatal("adu file must not repeat existing users or Reality keys")
+	}
+}
+
+func TestXrayAddedUsers_SameConfig(t *testing.T) {
+	inbounds, users := xrayEntryFixture()
+	cfg := xrayConfigFor(t, inbounds, users)
+	if _, n, ok := xrayAddedUsers(cfg, cfg); !ok || n != 0 {
+		t.Fatalf("ok=%v n=%d, want ok with nothing to add", ok, n)
+	}
+}
+
+// Всё, что не «только новые пользователи», требует перезапуска. Удаление —
+// тоже: `xray api rmu` не рвёт уже открытые соединения удалённого
+// пользователя (стенд 22.12.2026), а блокировка должна отрезать сразу.
+func TestXrayAddedUsers_RestartCases(t *testing.T) {
+	inbounds, users := xrayEntryFixture()
+	old := xrayConfigFor(t, inbounds, users)
+	carol := database.User{Username: "carol", UUID: "7c9e6679-7425-40de-944b-e07fc1f90ae7"}
+
+	rekeyed := []database.User{users[0], {Username: "bob", UUID: carol.UUID}}
+	otherKey := append([]database.InboundConfig{}, inbounds...)
+	otherKey[0].RealityPrivateKey = "priv-new"
+
+	cases := map[string][]byte{
+		"user removed":                    xrayConfigFor(t, inbounds, users[:1]),
+		"user got a new UUID":             xrayConfigFor(t, inbounds, rekeyed),
+		"inbound changed and user added":  xrayConfigFor(t, otherKey, append(users, carol)),
+		"inbound removed":                 xrayConfigFor(t, inbounds[1:], users),
+		"new config is not JSON":          []byte("{"),
+		"user added, api not enabled yet": xrayConfigFor(t, inbounds, append(users, carol)),
+	}
+	for name, newCfg := range cases {
+		oldCfg := old
+		if name == "user added, api not enabled yet" {
+			// Конфиг, выложенный до этой правки: без HandlerService.
+			oldCfg = []byte(strings.Replace(string(old), `"HandlerService",`, "", 1))
+			if string(oldCfg) == string(old) {
+				t.Fatal("fixture: HandlerService not found in the generated config")
+			}
+		}
+		if _, _, ok := xrayAddedUsers(oldCfg, newCfg); ok {
+			t.Errorf("%s: must fall back to a restart", name)
+		}
+	}
+}

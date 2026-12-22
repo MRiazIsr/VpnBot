@@ -75,7 +75,7 @@ client → Xray on RuVDS ─┬─ geosite:category-ru, geoip:ru → sing-box on
 - Xray never sends user traffic to the network itself. It only splits it between two internal VLESS inbounds of sing-box (`xray-ru`, `xray-exit`, loopback, no TLS, one service UUID derived from `JWT_SECRET` by `hopUUID()`). Those sing-box instances apply `routeRules()`. Reasons: a domain that resolves to `127.0.0.1` bypasses an address-based block unless the name is resolved first, and resolving on the Russian node would show its DNS every site a user visits (`domainStrategy` is `AsIs`); SOCKS would not carry UDP over the TCP leg.
 - Such inbounds are skipped by both sing-box generators (`servedBySingBox()`), exist only on RuVDS (`PortCheck.RuVDSOnly`: health does not compare them with Hetzner) and their ports are opened by `POST /api/xray/ruvds/setup`.
 - Server prerequisites outside vpnbot: a SOCKS inbound `127.0.0.1:11070` → `sel-vless` in `/etc/sing-box-relay/config.json` on RuVDS; `127.0.0.1:2070` in `PermitOpen` of `/etc/ssh/sshd_config.d/60-backhaul.conf` on Hetzner (emergency SSH leg).
-- Any change of users restarts Xray (it has no hot reload): sessions of people on these inbounds drop for a second.
+- A new user is added through the Xray API (`xray api adu`, `xrayAddedUsers()`), without a restart. Any other change, a removed or blocked user included, restarts Xray (it has no hot reload): sessions of people on these inbounds drop for a second. Removal is not done through the API on purpose: `rmu` leaves the removed user's open connections alive.
 - Xray on RuVDS runs with `"access": "none"` (`xrayRuVDSLog`). Without it Xray writes every connection (client address, site, username) to journald; `loglevel` does not control that.
 
 ## Environment Variables

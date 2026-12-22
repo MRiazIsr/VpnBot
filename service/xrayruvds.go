@@ -5,6 +5,8 @@ import (
 	"log"
 	"strings"
 	"vpnbot/database"
+
+	"golang.org/x/crypto/ssh"
 )
 
 const (
@@ -128,7 +130,9 @@ func HasXrayRuVDSInbounds() bool {
 	return count > 0
 }
 
-// DeployXrayConfigRuVDS — пишет config.json и рестартует сервис.
+// DeployXrayConfigRuVDS — пишет config.json и рестартует сервис. Если новый
+// конфиг отличается только новыми пользователями, рестарта нет: их добавляет
+// API Xray (xrayAddedUsers), и соединения остальных не рвутся.
 // cfgJSON == nil означает «масок нет»: сервис останавливается, конфиг не
 // трогаем.
 //
@@ -170,6 +174,10 @@ func DeployXrayConfigRuVDS(cfgJSON []byte) error {
 		return fmt.Errorf("xray -test отверг конфиг: %s", strings.TrimSpace(testOut))
 	}
 
+	// Выложенный конфиг нужен, чтобы отличить «только новые пользователи» от
+	// всего остального: первое не требует перезапуска.
+	oldCfg, _ := runSSH(client, fmt.Sprintf("cat %s 2>/dev/null; true", XrayRuVDSConfigPath))
+
 	// Меняем местами только если конфиг реально другой; иначе просто убираем .new.
 	swapCmd := fmt.Sprintf(
 		"if cmp -s %s %s; then rm -f %s; echo unchanged; else mv -f %s %s; echo changed; fi",
@@ -185,11 +193,36 @@ func DeployXrayConfigRuVDS(cfgJSON []byte) error {
 	activeOut, _ := runSSH(client, fmt.Sprintf("systemctl is-active --quiet %s && echo active",
 		XrayRuVDSServiceName))
 	if strings.TrimSpace(activeOut) == "active" {
+		if add, n, ok := xrayAddedUsers([]byte(oldCfg), cfgJSON); ok && xrayAddUsersRuVDS(client, add, n) {
+			return nil
+		}
 		if out, err := runSSH(client, fmt.Sprintf("systemctl restart %s", XrayRuVDSServiceName)); err != nil {
 			return fmt.Errorf("restart xray: %w: %s", err, out)
 		}
 	}
 	return nil
+}
+
+// xrayAddUsersRuVDS добавляет n пользователей в работающий Xray через его API.
+// false — не получилось: вызывающий перезапускает службу, новый конфиг уже на
+// месте, так что итог тот же.
+func xrayAddUsersRuVDS(client *ssh.Client, add []byte, n int) bool {
+	if n == 0 {
+		return true
+	}
+	path := XrayRuVDSConfigDir + "/adu.json"
+	if _, err := runSSH(client, secretFileCmd(path, add)); err != nil {
+		return false
+	}
+	out, err := runSSH(client, fmt.Sprintf("%s api adu --server=127.0.0.1:%d %s 2>&1; rc=$?; rm -f %s; exit $rc",
+		XrayRuVDSBinaryPath, XrayAPIPort, path, path))
+	// adu сообщает об отказе по каждому пользователю отдельно (например, «already
+	// exists»), поэтому сверяем итоговую строку, а не только код возврата.
+	if err != nil || !strings.Contains(out, fmt.Sprintf("Added %d user(s) in total", n)) {
+		log.Printf("xray RuVDS: добавить %d пользователей через API не удалось (%v), перезапуск", n, err)
+		return false
+	}
+	return true
 }
 
 func StartXrayRuVDS() error {

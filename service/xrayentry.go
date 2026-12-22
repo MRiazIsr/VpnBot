@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 
 	"vpnbot/database"
@@ -209,7 +210,8 @@ func buildXrayRuVDSConfig(inbounds []database.InboundConfig, users []database.Us
 	cfg := map[string]any{
 		"log":   xrayRuVDSLog,
 		"stats": map[string]any{},
-		"api":   map[string]any{"tag": "api", "services": []string{"StatsService"}},
+		// HandlerService — добавление пользователей без перезапуска (xrayAddedUsers).
+		"api": map[string]any{"tag": "api", "services": []string{"HandlerService", "StatsService"}},
 		"policy": map[string]any{
 			"levels": map[string]any{"0": map[string]any{"statsUserUplink": true, "statsUserDownlink": true}},
 			"system": map[string]any{"statsInboundUplink": true, "statsInboundDownlink": true},
@@ -232,4 +234,67 @@ func withoutInboundStat(stats []*command.Stat, tag string) []*command.Stat {
 		}
 	}
 	return out
+}
+
+// xrayAddedUsers сравнивает выложенный и новый конфиг Xray. ok — они отличаются
+// только новыми клиентами: тогда Xray не перезапускают, а add — файл для
+// `xray api adu` с этими клиентами (n штук; 0 — добавлять нечего).
+// Любое другое отличие — ok == false, нужен перезапуск. Удаление пользователя
+// тоже: `xray api rmu` не рвёт его уже открытые соединения (стенд 22.12.2026),
+// а блокировка должна отрезать сразу.
+func xrayAddedUsers(oldCfg, newCfg []byte) (add []byte, n int, ok bool) {
+	var o, nw map[string]any
+	if json.Unmarshal(oldCfg, &o) != nil || json.Unmarshal(newCfg, &nw) != nil {
+		return nil, 0, false
+	}
+	oldIn, _ := o["inbounds"].([]any)
+	newIn, _ := nw["inbounds"].([]any)
+	if len(oldIn) != len(newIn) {
+		return nil, 0, false
+	}
+	addIn := []any{}
+	for i := range newIn {
+		known := map[string]bool{}
+		for _, c := range cutClients(oldIn[i]) {
+			known[clientKey(c)] = true
+		}
+		fresh := []any{}
+		for _, c := range cutClients(newIn[i]) {
+			if k := clientKey(c); known[k] {
+				delete(known, k)
+			} else {
+				fresh = append(fresh, c)
+			}
+		}
+		if len(known) > 0 { // кого-то убрали или изменили
+			return nil, 0, false
+		}
+		if len(fresh) > 0 {
+			ib, _ := newIn[i].(map[string]any)
+			n += len(fresh)
+			addIn = append(addIn, map[string]any{"tag": ib["tag"], "port": ib["port"], "protocol": ib["protocol"],
+				"settings": map[string]any{"clients": fresh, "decryption": "none"}})
+		}
+	}
+	// Клиенты вынуты из обоих конфигов: остальное должно совпасть целиком.
+	if !reflect.DeepEqual(o, nw) {
+		return nil, 0, false
+	}
+	add, err := json.Marshal(map[string]any{"inbounds": addIn})
+	return add, n, err == nil
+}
+
+// cutClients вынимает settings.clients из входа и возвращает их.
+func cutClients(inbound any) []any {
+	ib, _ := inbound.(map[string]any)
+	settings, _ := ib["settings"].(map[string]any)
+	clients, _ := settings["clients"].([]any)
+	delete(settings, "clients")
+	return clients
+}
+
+// clientKey — клиент одной строкой: encoding/json пишет ключи по алфавиту.
+func clientKey(c any) string {
+	b, _ := json.Marshal(c)
+	return string(b)
 }
