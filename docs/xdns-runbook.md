@@ -9,6 +9,13 @@
 
 Этот рунбук описывает активацию xdns-канала, проверку и откат к slipstream.
 
+**Версии (с 23.12.2026).** Конфиги собираются в формате Xray 26.10 и новее:
+домены и резолверы заданы объектами. Сервер и клиент должны быть не старше
+26.10.21; с Xray 26.9.x этот формат не совместим. В базе значения могут лежать
+в прежнем виде (`t.edgn.net:txt`, `t.edgn.net:txt+udp://8.8.8.8:53`) — сборщик
+понимает оба. Наружу трафик канала выпускает sing-box (внутренний вход
+`xray-exit`), поэтому на него действуют общие запреты `routeRules()`.
+
 ## 1. Создать xdns-инбаунд
 
 ```bash
@@ -19,8 +26,8 @@ curl -sS -X POST https://<API_DOMAIN>:8443/api/inbounds \
     "tag": "XDNS",
     "display_name": "XDNS (Happ)",
     "listen_port": 53,
-    "xdns_domain": "t.edgn.net:txt",
-    "xdns_resolvers": "t.edgn.net:txt+udp://8.8.8.8:53,t.edgn.net:txt+udp://1.1.1.1:53",
+    "xdns_domain": "t.edgn.net",
+    "xdns_resolvers": "udp://77.88.8.8:53,tcp://77.88.8.8,https://common.dot.dns.yandex.net/dns-query",
     "enabled": true
   }'
 ```
@@ -103,13 +110,10 @@ dig @<hetzner-ip> TXT probe.t.edgn.net
 раздел «Верификация» этапа 2 — ручная проверка из РФ на момент реализации не
 проводилась).
 
-**Ссылка не переносит клиентский MTU.** Формат Xray share-link не имеет
-параметра под client-side mKCP MTU (только `headerType` и `seed`, который —
-ключ обфускации, не MTU — см. `service/vpn.go GenerateXDNSLink`). Спайк
-показал, что MTU 900/400 не работает (0 B/s), а MTU 130 — работает. Поэтому
-после импорта ссылки в Happ тестер должен вручную зайти в настройки профиля
-и выставить mKCP MTU = 130 (то же значение, что `XDNSClientMTU` в
-`service/xrayxdns.go`) — иначе соединение не поедет.
+**Клиентский MTU задавать не нужно.** В формате Xray 26.10+ клиент сам режет
+пакеты по запросам; MTU ставится только на сервере (`XDNSServerMTU`, 900 — под
+запись TXT при `edns0` 1232). Ядро Xray в Happ должно быть 26.10 или новее:
+конфиг прежнего вида такое ядро не примет, а старое ядро не примет новый.
 
 ## Резолверы
 
@@ -118,12 +122,16 @@ dig @<hetzner-ip> TXT probe.t.edgn.net
 месту. Xray xdns сам обходит недоступные резолверы из списка `XDNSResolvers` —
 многопутёвость/автопереключение вне скоупа этой задачи.
 
+Виды адресов: `udp://IP:53`, `tcp://IP` (DNS поверх TCP — для сетей, где
+оператор душит ответы по UDP) и `https://…/dns-query` (DoH; имя для TLS берётся
+из адреса).
+
 При смене резолверов конфиг перегенерировать без пересоздания инбаунда:
 
 ```bash
 curl -sS -X PUT https://<API_DOMAIN>:8443/api/inbounds/<id> \
   -H "Authorization: Bearer <JWT>" -H "Content-Type: application/json" \
-  -d '{"xdns_resolvers": "t.edgn.net:txt+udp://<новый резолвер>:53"}'
+  -d '{"xdns_resolvers": "udp://<резолвер>:53,tcp://<резолвер>,https://<адрес DoH>"}'
 
 curl -sS -X POST https://<API_DOMAIN>:8443/api/xray/xdns/reload \
   -H "Authorization: Bearer <JWT>"

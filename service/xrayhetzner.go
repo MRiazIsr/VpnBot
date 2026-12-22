@@ -102,7 +102,7 @@ func GenerateXDNSConfig() ([]byte, error) {
 	var users []database.User
 	database.DB.Where("status = ?", "active").Find(&users)
 
-	return buildXrayXDNSConfig(inbounds, users, GetHetznerServerIP())
+	return buildXrayXDNSConfig(inbounds, users, GetHetznerServerIP(), hopUUID())
 }
 
 // HasXDNSInbounds — есть ли в БД хотя бы одна запись Protocol="xdns", в любом

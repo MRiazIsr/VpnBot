@@ -53,6 +53,20 @@ func hasXrayEntry(inbounds []database.InboundConfig) bool {
 	return false
 }
 
+// needsExitHop — нужен ли на Hetzner внутренний вход sing-box xray-exit: через
+// него выходят входы на Xray (с RuVDS) и канал XDNS (локальный Xray на Hetzner).
+func needsExitHop(inbounds []database.InboundConfig) bool {
+	if hasXrayEntry(inbounds) {
+		return true
+	}
+	for _, ib := range inbounds {
+		if ib.Protocol == "xdns" {
+			return true
+		}
+	}
+	return false
+}
+
 // hopUUID — служебный UUID внутренних переходов Xray → sing-box. Выводится из
 // JWT_SECRET, поэтому нигде не хранится и одинаков во всех трёх конфигах,
 // которые собираются порознь. Меняется вместе с секретом.

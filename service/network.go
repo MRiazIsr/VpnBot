@@ -93,6 +93,13 @@ func checkPortRetry(host string, port int, timeout time.Duration) (bool, int64, 
 	})
 }
 
+// portCheckable — годится ли вход для проверки порта. XDNS слушает UDP 53 и
+// только на Hetzner, а проверка идёт по TCP на обоих серверах: для него она
+// всегда «не отвечает» и поднимает ложную тревогу.
+func portCheckable(ib database.InboundConfig) bool {
+	return ib.ListenPort != 0 && ib.Protocol != "xdns"
+}
+
 func CheckAllInboundPorts() []PortCheck {
 	var inbounds []database.InboundConfig
 	database.DB.Where("enabled = ?", true).Order("sort_order").Find(&inbounds)
@@ -103,7 +110,7 @@ func CheckAllInboundPorts() []PortCheck {
 
 	checks := []PortCheck{}
 	for _, ib := range inbounds {
-		if ib.ListenPort == 0 {
+		if !portCheckable(ib) {
 			continue
 		}
 

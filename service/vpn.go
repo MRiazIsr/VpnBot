@@ -461,9 +461,9 @@ func buildSingBoxConfig(inbounds []database.InboundConfig, users []database.User
 		}
 	}
 
-	// Зарубежный выход для входов на Xray (см. xrayentry.go): общие запреты
-	// стоят раньше правил инбаундов, поэтому действуют и на него.
-	if hasXrayEntry(inbounds) {
+	// Зарубежный выход для входов на Xray и канала XDNS (см. xrayentry.go):
+	// общие запреты стоят раньше правил инбаундов, поэтому действуют и на него.
+	if needsExitHop(inbounds) {
 		singboxInbounds = append(singboxInbounds, hopInbound(xrayExitHopTag, XrayExitHopPort))
 		perInboundRules = append(perInboundRules, RouteRule{Inbound: []string{xrayExitHopTag}, Outbound: "direct"})
 	}
@@ -940,32 +940,38 @@ func GenerateMaskLink(mask, inner database.InboundConfig, user database.User, se
 	return u.String()
 }
 
-// firstResolverHost достаёт "IP:port" из первого резолвера XDNSResolvers
-// (формат domain[:method]+udp://IP:port). "" если не распарсить.
-func firstResolverHost(resolvers string) string {
-	rs := splitResolvers(resolvers)
-	if len(rs) == 0 {
-		return ""
+// xdnsOutboundAddr — адрес и порт для vnext клиента: первый резолвер из
+// XDNSResolvers. Маска xdns шлёт запросы на резолверы из finalmask, а это поле
+// Xray требует заполнить. "", 0 — если резолверов нет.
+func xdnsOutboundAddr(resolvers string) (string, int) {
+	for _, r := range splitResolvers(resolvers) {
+		addr := xdnsResolverAddr(r)
+		if !strings.Contains(addr, "://") {
+			addr = "udp://" + addr
+		}
+		u, err := url.Parse(addr)
+		if err != nil || u.Hostname() == "" {
+			continue
+		}
+		port := 53
+		if u.Scheme == "https" {
+			port = 443
+		}
+		if p, err := strconv.Atoi(u.Port()); err == nil {
+			port = p
+		}
+		return u.Hostname(), port
 	}
-	i := strings.Index(rs[0], "+udp://")
-	if i < 0 {
-		return ""
-	}
-	return strings.TrimSuffix(rs[0][i+len("+udp://"):], "/")
+	return "", 0
 }
 
-// GenerateXDNSLink — ссылка XDNS для Xray-клиентов (Happ). Адрес назначения —
-// первый резолвер, а не Hetzner: рекурсия резолвера доходит до нашего
-// authoritative и «отмывает» L3. Понимают только Xray-клиенты.
-// GenerateXDNSClientConfig — полный клиентский Xray JSON для xdns. Happ (и
-// v2rayN/v2rayNG) импортируют его целиком; vless share-ссылка не тянет
-// пост-квантовое VLESS-шифрование + finalmask + client-side mKCP MTU, и Happ
-// её отвергает как невалидную. socks на 127.0.0.1:10808, outbound на первый
-// резолвер из XDNSResolvers, kcpSettings.mtu = XDNSClientMTU (спайком доказано,
-// что 130 обязателен), finalmask xdns со всеми резолверами. "" если нет
+// GenerateXDNSClientConfig — полный клиентский Xray JSON для xdns: socks на
+// 127.0.0.1:10808 и vless через mKCP с маской xdns (домен и все резолверы из
+// XDNSResolvers: udp://, tcp://, https://). Формат Xray 26.10+; клиентский MTU
+// больше не задаётся — пакеты по запросам режет сам клиент. "" если нет
 // резолверов, ключа или UUID (setup ещё не делали).
 func GenerateXDNSClientConfig(ib database.InboundConfig, user database.User) string {
-	host := firstResolverHost(ib.XDNSResolvers)
+	host, port := xdnsOutboundAddr(ib.XDNSResolvers)
 	if host == "" || ib.XDNSEncryption == "" || user.UUID == "" {
 		return ""
 	}
@@ -980,13 +986,13 @@ func GenerateXDNSClientConfig(ib database.InboundConfig, user database.User) str
 		"outbounds": []any{map[string]any{
 			"tag": "xdns-out", "protocol": "vless",
 			"settings": map[string]any{"vnext": []any{map[string]any{
-				"address": hostOnly(host), "port": portOnly(host),
+				"address": host, "port": port,
 				"users": []any{map[string]any{"id": user.UUID, "encryption": ib.XDNSEncryption}},
 			}}},
 			"streamSettings": map[string]any{
 				"network":     "kcp",
-				"kcpSettings": map[string]any{"mtu": XDNSClientMTU},
-				"finalmask":   json.RawMessage(xdnsClientFinalmask(ib.XDNSResolvers)),
+				"kcpSettings": map[string]any{"tti": xdnsTTI},
+				"finalmask":   json.RawMessage(xdnsClientFinalmask(ib.XDNSDomain, ib.XDNSResolvers)),
 			},
 		}},
 	}
@@ -995,24 +1001,6 @@ func GenerateXDNSClientConfig(ib database.InboundConfig, user database.User) str
 		return ""
 	}
 	return string(b)
-}
-
-// hostOnly / portOnly разбивают "ip:port" из резолвера. При сбое — исходная
-// строка и порт 53 (дефолт DNS).
-func hostOnly(hp string) string {
-	if i := strings.LastIndex(hp, ":"); i >= 0 {
-		return hp[:i]
-	}
-	return hp
-}
-
-func portOnly(hp string) int {
-	if i := strings.LastIndex(hp, ":"); i >= 0 {
-		if p, err := strconv.Atoi(hp[i+1:]); err == nil {
-			return p
-		}
-	}
-	return 53
 }
 
 func ReloadService() error {

@@ -509,8 +509,8 @@ func qrCaption(ib database.InboundConfig) string {
 
 // sendXDNSConfig отправляет xdns-инбаунд полным JSON-конфигом Xray файлом.
 // Happ импортирует его целиком (добавить конфиг из файла), а vless-ссылку с
-// пост-квантовым шифрованием + finalmask он отвергает как невалидную. MTU 130
-// и резолверы уже внутри конфига — вручную ничего вводить не нужно.
+// finalmask он отвергает как невалидную. Домен и резолверы уже внутри конфига —
+// вручную ничего вводить не нужно.
 func sendXDNSConfig(c tele.Context, ib database.InboundConfig, user database.User) error {
 	cfg := service.GenerateXDNSClientConfig(ib, user)
 	if cfg == "" {
@@ -520,7 +520,7 @@ func sendXDNSConfig(c tele.Context, ib database.InboundConfig, user database.Use
 		File:     tele.FromReader(strings.NewReader(cfg)),
 		FileName: fmt.Sprintf("xdns-%s.json", user.Username),
 		Caption: "XDNS — импортируйте этот файл в Happ как конфиг (добавить из файла/буфера), " +
-			"не как ссылку-подписку. MTU и резолверы уже внутри. Нужно ядро Xray ≥ 26.",
+			"не как ссылку-подписку. Резолверы уже внутри. Нужно ядро Xray 26.10 или новее.",
 	}
 	return c.Send(doc)
 }
