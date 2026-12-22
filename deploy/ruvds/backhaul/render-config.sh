@@ -46,6 +46,18 @@ if [[ "$MODE" != "staging" ]]; then
   echo "  Схема целиком: docs/backhaul-triple.md, раздел «Как боевой порт попадает на relay»." >&2
   exit 1
 fi
+# Этот скрипт собирает backhaul.json с нуля из params.env — для первой
+# установки. На работающем узле backhaul.json дополняют руками (порты с другим
+# соответствием, SOCKS-вход Xray, плечи до второго выхода), и сборка с нуля всё
+# это стёрла бы вместе с профилями людей. Пересборка relay на работающем узле —
+# relay-rerender.sh.
+if [[ -e /etc/vpnbot/backhaul.json && "${RENDER_FROM_PARAMS:-}" != "overwrite" ]]; then
+  echo "ОТКАЗ: /etc/vpnbot/backhaul.json уже есть." >&2
+  echo "  Пересобрать relay из него: ./relay-rerender.sh" >&2
+  echo "  Собрать backhaul.json заново из params.env (сотрёт ручные правки):" >&2
+  echo "    RENDER_FROM_PARAMS=overwrite ./render-config.sh ${PARAMS}" >&2
+  exit 1
+fi
 mkdir -p /etc/vpnbot "${RELAY_DIR}" /var/lib/vpnbot
 
 # ─────────────────────── защита прямых профилей ───────────────────────

@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -146,6 +147,14 @@ func Probe(ctx context.Context, cfg ProbeConfig, tier Tier, cls ServiceClass) Pr
 		return res
 	}
 
+	// --- sing-box выхода ---
+	if len(cfg.BackendPorts) > 0 {
+		if reason := probeBackend(ctx, socksAddr, cfg); reason != "" {
+			res.Phase, res.Reason = "backend", reason
+			return res
+		}
+	}
+
 	// --- remote DNS через SOCKS5 ---
 	if cfg.CheckRemoteDNS && cfg.DNSProbeHost != "" {
 		ok := probeRemoteDNS(ctx, socksAddr, cfg, timeout, stall)
@@ -158,6 +167,31 @@ func Probe(ctx context.Context, cfg ProbeConfig, tier Tier, cls ServiceClass) Pr
 
 	res.OK = true
 	return res
+}
+
+// probeBackend проверяет, что sing-box выхода принимает соединения: через то
+// же плечо открывает TCP на адрес пробника и порты из BackendPorts. Пусто в
+// ответе — открыт хотя бы один порт.
+func probeBackend(ctx context.Context, socksAddr string, cfg ProbeConfig) string {
+	u, err := url.Parse(cfg.BaseURL)
+	if err != nil {
+		return err.Error()
+	}
+	// Свой короткий срок на порт: молчащий порт не должен съесть всю проверку.
+	const perPort = 3 * time.Second
+	d := &socks5Dialer{proxyAddr: socksAddr, timeout: perPort}
+	var lastErr error
+	for _, port := range cfg.BackendPorts {
+		pctx, cancel := context.WithTimeout(ctx, perPort)
+		conn, err := d.DialContext(pctx, "tcp", net.JoinHostPort(u.Hostname(), strconv.Itoa(port)))
+		cancel()
+		if err == nil {
+			conn.Close()
+			return ""
+		}
+		lastErr = err
+	}
+	return fmt.Sprintf("ни один порт выхода %v не открыт: %v", cfg.BackendPorts, lastErr)
 }
 
 // probeRemoteDNS проверяет, что адаптер умеет резолвить имя на своей стороне:

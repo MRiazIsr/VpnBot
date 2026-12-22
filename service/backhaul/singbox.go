@@ -37,6 +37,16 @@ func BuildRelayConfig(c *Config) (map[string]any, error) {
 		})
 	}
 
+	// Только loopback: это вход для локального Xray, а не для людей.
+	for _, ls := range c.LocalSocks {
+		inbounds = append(inbounds, map[string]any{
+			"type":        "socks",
+			"tag":         ls.Tag,
+			"listen":      "127.0.0.1",
+			"listen_port": ls.ListenPort,
+		})
+	}
+
 	classes := c.ClassesInUse()
 	tiers := c.SortedTiers()
 
@@ -75,6 +85,11 @@ func BuildRelayConfig(c *Config) (map[string]any, error) {
 		for _, p := range c.Ports {
 			if p.Class == cls {
 				tagsForClass = append(tagsForClass, p.Tag)
+			}
+		}
+		for _, ls := range c.LocalSocks {
+			if ls.Class == cls {
+				tagsForClass = append(tagsForClass, ls.Tag)
 			}
 		}
 		if len(tagsForClass) == 0 {

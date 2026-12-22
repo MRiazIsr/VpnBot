@@ -87,6 +87,15 @@ type PortMap struct {
 	Comment    string       `json:"comment,omitempty"`
 }
 
+// LocalSocks — SOCKS-вход relay на loopback. Через него вход на Xray отдаёт
+// зарубежный трафик тому же selector'у, что и порты relay: плечо и выход
+// выбираются в одном месте.
+type LocalSocks struct {
+	Tag        string       `json:"tag"`
+	Class      ServiceClass `json:"class"`
+	ListenPort int          `json:"listen_port"`
+}
+
 // ProbeConfig — параметры активной проверки backhaul'а.
 // Проверка НЕ ping и НЕ tcp-connect: реальный upload+download через SOCKS5
 // с измерением скорости и детектом зависания.
@@ -106,6 +115,10 @@ type ProbeConfig struct {
 	// Проверять ли remote-DNS через SOCKS5 (CONNECT по доменному имени).
 	CheckRemoteDNS bool   `json:"check_remote_dns"`
 	DNSProbeHost   string `json:"dns_probe_host,omitempty"`
+	// BackendPorts — порты sing-box выхода на адресе пробника. Проверка проходит,
+	// если открыт хотя бы один: пробник отвечает и при упавшем sing-box, а
+	// выключенный в базе вход закрывает только свой порт. Пусто — не проверяем.
+	BackendPorts []int `json:"backend_ports,omitempty"`
 }
 
 // MonitorConfig — гистерезис и hold-down, чтобы исключить постоянные переключения.
@@ -140,6 +153,8 @@ type Config struct {
 
 	Tiers []Tier    `json:"tiers"`
 	Ports []PortMap `json:"ports"`
+	// LocalSocks — SOCKS-входы на loopback (вход на Xray).
+	LocalSocks []LocalSocks `json:"local_socks,omitempty"`
 
 	ClashAPI ClashAPIConfig `json:"clash_api"`
 	Probe    ProbeConfig    `json:"probe"`
@@ -193,6 +208,9 @@ func (c *Config) ClassesInUse() []ServiceClass {
 	seen := map[ServiceClass]bool{}
 	for _, p := range c.Ports {
 		seen[p.Class] = true
+	}
+	for _, ls := range c.LocalSocks {
+		seen[ls.Class] = true
 	}
 	out := []ServiceClass{}
 	for _, cls := range AllClasses {
@@ -277,6 +295,29 @@ func (c *Config) Validate() error {
 		}
 	}
 
+	for _, ls := range c.LocalSocks {
+		if ls.Tag == "" {
+			return fmt.Errorf("local_socks на порту %d без тега", ls.ListenPort)
+		}
+		if tags[ls.Tag] {
+			return fmt.Errorf("дублирующийся тег inbound %q", ls.Tag)
+		}
+		tags[ls.Tag] = true
+		if ls.ListenPort <= 0 || ls.ListenPort > 65535 {
+			return fmt.Errorf("local_socks %q: некорректный listen_port %d", ls.Tag, ls.ListenPort)
+		}
+		if prev, dup := listen[ls.ListenPort]; dup {
+			return fmt.Errorf("listen_port %d занят дважды: %s и %s", ls.ListenPort, prev, ls.Tag)
+		}
+		if prev, dup := socksPorts[ls.ListenPort]; dup {
+			return fmt.Errorf("порт %d занят адаптером плеча %s и входом %s", ls.ListenPort, prev, ls.Tag)
+		}
+		listen[ls.ListenPort] = ls.Tag
+		if ls.Class != ClassVLESS && ls.Class != ClassMTProto {
+			return fmt.Errorf("local_socks %q: неизвестный класс %q", ls.Tag, ls.Class)
+		}
+	}
+
 	if c.ClashAPI.Listen == "" {
 		return fmt.Errorf("clash_api.listen пуст")
 	}
@@ -307,6 +348,11 @@ func (c *Config) Validate() error {
 	}
 	if c.Probe.TimeoutSec < 1 {
 		return fmt.Errorf("probe.timeout_sec должен быть ≥1")
+	}
+	for _, port := range c.Probe.BackendPorts {
+		if port <= 0 || port > 65535 {
+			return fmt.Errorf("probe.backend_ports: некорректный порт %d", port)
+		}
 	}
 	return nil
 }
