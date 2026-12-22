@@ -136,7 +136,7 @@ func HasXrayRuVDSInbounds() bool {
 // cfgJSON == nil означает «масок нет»: сервис останавливается, конфиг не
 // трогаем.
 //
-// Конфиг сначала пишется во временный config.json.new и проверяется
+// Конфиг сначала пишется во временный config.new.json и проверяется
 // `xray run -test`; только если он реально отличается от текущего
 // config.json, файл подменяется. Restart дёргается ТОЛЬКО когда конфиг
 // изменился И сервис уже active — иначе деплой на каждый reload перезапускал
@@ -159,14 +159,14 @@ func DeployXrayConfigRuVDS(cfgJSON []byte) error {
 		return fmt.Errorf("Xray не установлен на RuVDS: выполните POST /api/xray/ruvds/setup")
 	}
 
-	newPath := XrayRuVDSConfigPath + ".new"
+	newPath := xrayNewConfigPath(XrayRuVDSConfigPath)
 	cmd := secretFileCmd(newPath, cfgJSON)
 	if out, err := runSSH(client, cmd); err != nil {
-		return fmt.Errorf("запись config.json.new: %w: %s", err, out)
+		return fmt.Errorf("запись config.new.json: %w: %s", err, out)
 	}
 
-	// -format json обязателен: xray определяет формат по расширению файла, а у
-	// временного config.json.new его нет — без флага падает с "Failed to get format".
+	// Формат xray определяет по расширению файла, поэтому временный файл тоже
+	// .json (xrayNewConfigPath); -format json оставлен для версий до 26.11.9.
 	testOut, testErr := runSSH(client, fmt.Sprintf("%s run -test -format json -c %s 2>&1 | tail -1",
 		XrayRuVDSBinaryPath, newPath))
 	if testErr != nil || !strings.Contains(testOut, "Configuration OK") {
@@ -178,7 +178,7 @@ func DeployXrayConfigRuVDS(cfgJSON []byte) error {
 	// всего остального: первое не требует перезапуска.
 	oldCfg, _ := runSSH(client, fmt.Sprintf("cat %s 2>/dev/null; true", XrayRuVDSConfigPath))
 
-	// Меняем местами только если конфиг реально другой; иначе просто убираем .new.
+	// Меняем местами только если конфиг реально другой; иначе просто убираем временный файл.
 	swapCmd := fmt.Sprintf(
 		"if cmp -s %s %s; then rm -f %s; echo unchanged; else mv -f %s %s; echo changed; fi",
 		newPath, XrayRuVDSConfigPath, newPath, newPath, XrayRuVDSConfigPath)

@@ -117,7 +117,7 @@ func HasXDNSInbounds() bool {
 // DeployXDNSConfig — пишет config.json и рестартует сервис. cfgJSON == nil
 // означает «xdns-инбаундов нет»: сервис останавливается, конфиг не трогаем.
 //
-// Конфиг сначала пишется во временный config.json.new и проверяется
+// Конфиг сначала пишется во временный config.new.json и проверяется
 // `xray run -test`; только если он реально отличается от текущего
 // config.json, файл подменяется. Restart дёргается ТОЛЬКО когда конфиг
 // изменился И сервис уже active — иначе деплой на каждый reload перезапускал
@@ -134,14 +134,14 @@ func DeployXDNSConfig(cfgJSON []byte) error {
 		return fmt.Errorf("Xray не установлен: POST /api/xray/xdns/setup")
 	}
 
-	newPath := XrayXDNSConfigPath + ".new"
+	newPath := xrayNewConfigPath(XrayXDNSConfigPath)
 	cmd := secretFileCmd(newPath, cfgJSON)
 	if out, err := runLocal(cmd); err != nil {
-		return fmt.Errorf("запись config.json.new: %w: %s", err, out)
+		return fmt.Errorf("запись config.new.json: %w: %s", err, out)
 	}
 
-	// -format json обязателен: xray определяет формат по расширению файла, а у
-	// временного config.json.new его нет — без флага падает с "Failed to get format".
+	// Формат xray определяет по расширению файла, поэтому временный файл тоже
+	// .json (xrayNewConfigPath); -format json оставлен для версий до 26.11.9.
 	testOut, testErr := runLocal(fmt.Sprintf("%s run -test -format json -c %s 2>&1 | tail -1",
 		XrayXDNSBinaryPath, newPath))
 	if testErr != nil || !strings.Contains(testOut, "Configuration OK") {
@@ -149,7 +149,7 @@ func DeployXDNSConfig(cfgJSON []byte) error {
 		return fmt.Errorf("xray -test отверг конфиг: %s", strings.TrimSpace(testOut))
 	}
 
-	// Меняем местами только если конфиг реально другой; иначе просто убираем .new.
+	// Меняем местами только если конфиг реально другой; иначе просто убираем временный файл.
 	swapCmd := fmt.Sprintf(
 		"if cmp -s %s %s; then rm -f %s; echo unchanged; else mv -f %s %s; echo changed; fi",
 		newPath, XrayXDNSConfigPath, newPath, newPath, XrayXDNSConfigPath)

@@ -195,3 +195,12 @@ func TestGenerateMaskLink_RejectsNonVlessInner(t *testing.T) {
 		t.Errorf("should reject non-vless inner, got %q", got)
 	}
 }
+
+// Xray 26.11.9 отвергает конфиг с любым расширением, кроме известных, даже с
+// -format json: временный config.json.new ломал каждую выкладку (22.12.2026).
+func TestXrayNewConfigPath_KeepsJSONExtension(t *testing.T) {
+	got := xrayNewConfigPath("/etc/xray/config.json")
+	if got == "/etc/xray/config.json" || !strings.HasPrefix(got, "/etc/xray/") || !strings.HasSuffix(got, ".json") {
+		t.Fatalf("temp config must sit next to the live one and end with .json, got %q", got)
+	}
+}

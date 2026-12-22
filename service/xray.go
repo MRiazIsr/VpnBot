@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"vpnbot/database"
 )
 
@@ -134,4 +135,11 @@ func buildXrayConfig(inbounds []database.InboundConfig) ([]byte, error) {
 		return nil, nil
 	}
 	return json.MarshalIndent(cfg, "", "  ")
+}
+
+// xrayNewConfigPath — временный файл для `xray run -test` рядом с боевым
+// конфигом. Расширение обязано остаться .json: Xray 26.11.9 отвергает любое
+// другое даже с -format json ("unsupported config file extension").
+func xrayNewConfigPath(path string) string {
+	return strings.TrimSuffix(path, ".json") + ".new.json"
 }
