@@ -19,7 +19,28 @@ const (
 	// стабильный релиз SagerNet с нативной поддержкой xhttp.
 	SingboxRuVDSVersion = "1.13.11"
 	SingboxRuVDSArch    = "linux-amd64"
+	// sha256 архива этой версии и архитектуры (поле digest у asset в API GitHub).
+	// Меняется только вместе с версией.
+	SingboxRuVDSSHA256 = "10ff037632165ca4f6472a0ec21393280ef5a33677e05bcde7fbcf6f9737637b"
 )
+
+// verifiedFetchCmd — shell: скачать url в file и сверить sha256. При несовпадении
+// цепочка `&&` обрывается, и архив никто не распаковывает.
+func verifiedFetchCmd(url, sum, file string) string {
+	return fmt.Sprintf("wget -qO %s --tries=3 '%s' && echo '%s  %s' | sha256sum -c -", file, url, sum, file)
+}
+
+// singboxDownloadCmd — shell: поставить закреплённый выпуск sing-box с проверкой суммы.
+func singboxDownloadCmd() string {
+	url := fmt.Sprintf(
+		"https://github.com/SagerNet/sing-box/releases/download/v%s/sing-box-%s-%s.tar.gz",
+		SingboxRuVDSVersion, SingboxRuVDSVersion, SingboxRuVDSArch)
+	dir := fmt.Sprintf("sing-box-%s-%s", SingboxRuVDSVersion, SingboxRuVDSArch)
+	return fmt.Sprintf(
+		"cd /tmp && %s && tar -xzf sb.tgz && mv %s/sing-box %s && chmod +x %s && rm -rf sb.tgz %s",
+		verifiedFetchCmd(url, SingboxRuVDSSHA256, "sb.tgz"),
+		dir, SingboxRuVDSBinaryPath, SingboxRuVDSBinaryPath, dir)
+}
 
 // InstallSingboxRuVDS — скачивает sing-box на RuVDS через SSH. Идемпотентна.
 // Skip-условие: если бинарь уже есть и `sing-box version` отрабатывает,
@@ -38,17 +59,7 @@ func InstallSingboxRuVDS() error {
 		return nil
 	}
 
-	url := fmt.Sprintf(
-		"https://github.com/SagerNet/sing-box/releases/download/v%s/sing-box-%s-%s.tar.gz",
-		SingboxRuVDSVersion, SingboxRuVDSVersion, SingboxRuVDSArch)
-	extractedDir := fmt.Sprintf("sing-box-%s-%s", SingboxRuVDSVersion, SingboxRuVDSArch)
-
-	cmd := fmt.Sprintf(
-		"cd /tmp && wget -qO sb.tgz --tries=3 '%s' && tar -xzf sb.tgz && "+
-			"mv %s/sing-box %s && chmod +x %s && rm -rf sb.tgz %s",
-		url, extractedDir, SingboxRuVDSBinaryPath, SingboxRuVDSBinaryPath, extractedDir)
-
-	if output, err := runSSH(client, cmd); err != nil {
+	if output, err := runSSH(client, singboxDownloadCmd()); err != nil {
 		return fmt.Errorf("установка sing-box на RuVDS: %w: %s", err, output)
 	}
 	log.Println("sing-box установлен на RuVDS:", SingboxRuVDSBinaryPath)

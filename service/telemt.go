@@ -90,13 +90,16 @@ func InstallTelemt() error {
 		libc = "musl"
 	}
 
-	url := fmt.Sprintf("https://github.com/telemt/telemt/releases/latest/download/telemt-%s-linux-%s.tar.gz", arch, libc)
-	log.Println("Скачиваем telemt:", url)
+	// Закреплённый выпуск с проверкой суммы, а не releases/latest.
+	fetch, err := telemtDownloadCmd(arch, libc)
+	if err != nil {
+		return err
+	}
+	log.Println("Скачиваем telemt", TelemtPinnedVersion, arch, libc)
 
-	// Скачиваем и распаковываем (по документации telemt)
 	installCmd := fmt.Sprintf(
-		"wget -qO- '%s' | tar -xz && mv telemt '%s' && chmod +x '%s'",
-		url, TelemetBinaryPath, TelemetBinaryPath)
+		"%s && mv telemt '%s' && chmod +x '%s'",
+		fetch, TelemetBinaryPath, TelemetBinaryPath)
 	cmd := exec.Command("sh", "-c", installCmd)
 	cmd.Dir = "/tmp"
 	if output, err := cmd.CombinedOutput(); err != nil {

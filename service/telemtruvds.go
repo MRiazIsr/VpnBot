@@ -18,6 +18,56 @@ import (
 // Внимание: тег без префикса "v" — релизы лежат под "3.4.25", не "v3.4.25".
 const TelemtPinnedVersion = "3.4.25"
 
+// telemtSHA256 — sha256 архивов выпуска TelemtPinnedVersion (поле digest у asset
+// в API GitHub). Меняются только вместе с версией.
+var telemtSHA256 = map[string]string{
+	"x86_64-linux-gnu":   "9868b5641677264795ef312a8b2c2e981de711b92cef9f6c977eb2024627366a",
+	"x86_64-linux-musl":  "33e21f17d6b54111ac9d53d85d54f191cf1e6c48cc9234ce05de5fe1bd8c5de8",
+	"aarch64-linux-gnu":  "838d6ea06d2e0b7d7c3628e76caeba75c4e4fbbbae1cacd9844879e811d45ac3",
+	"aarch64-linux-musl": "7c9a2196418bc9ecc8c7e493e9cfb299410cbbc065920fe3115ba08109118eed",
+}
+
+// telemtDownloadCmd — shell: оставить в текущем каталоге проверенный ./telemt
+// закреплённой версии. Сборка без известной суммы — ошибка, а не загрузка без проверки.
+func telemtDownloadCmd(arch, libc string) (string, error) {
+	variant := arch + "-linux-" + libc
+	sum, ok := telemtSHA256[variant]
+	if !ok {
+		return "", fmt.Errorf("нет контрольной суммы telemt %s для %s", TelemtPinnedVersion, variant)
+	}
+	url := fmt.Sprintf("https://github.com/telemt/telemt/releases/download/%s/telemt-%s.tar.gz",
+		TelemtPinnedVersion, variant)
+	return "rm -f telemt telemt.tgz && " + verifiedFetchCmd(url, sum, "telemt.tgz") +
+		" && tar -xzf telemt.tgz && rm -f telemt.tgz", nil
+}
+
+// telemtUpgradeScript — shell для UpgradeTelemtRuVDS. Сначала проверенный бинарник
+// в /tmp, потом остановка службы: сбой загрузки не оставляет telemt выключенным.
+func telemtUpgradeScript(arch string) (string, error) {
+	// всегда musl ради переносимости поверх старых glibc, см. InstallTelemtRuVDS.
+	fetch, err := telemtDownloadCmd(arch, "musl")
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf(`set -e
+		cd /tmp
+		%s || { echo "download or checksum failed"; exit 1; }
+		test -x /tmp/telemt
+		/tmp/telemt --version >/dev/null 2>&1 || { echo "new binary --version failed"; exit 1; }
+		systemctl stop telemt 2>/dev/null || true
+		cp -a %s %s.bak 2>/dev/null || true
+		mv /tmp/telemt %s
+		chmod +x %s
+		systemctl start telemt
+		sleep 1
+		systemctl is-active --quiet telemt || { echo "service failed to start, rolling back"; mv %s.bak %s; systemctl start telemt; exit 2; }
+		rm -f %s.bak
+		echo upgraded
+	`, fetch, TelemetBinaryPath, TelemetBinaryPath,
+		TelemetBinaryPath, TelemetBinaryPath,
+		TelemetBinaryPath, TelemetBinaryPath, TelemetBinaryPath), nil
+}
+
 // InstallTelemtRuVDS — скачивает и устанавливает telemt на RuVDS.
 // Идемпотентна.
 func InstallTelemtRuVDS() error {
@@ -46,15 +96,16 @@ func InstallTelemtRuVDS() error {
 	// с "version `GLIBC_2.34' not found".
 	libc := "musl"
 
-	url := fmt.Sprintf(
-		"https://github.com/telemt/telemt/releases/latest/download/telemt-%s-linux-%s.tar.gz",
-		arch, libc)
+	fetch, err := telemtDownloadCmd(arch, libc)
+	if err != nil {
+		return err
+	}
 
 	install := fmt.Sprintf(
-		"cd /tmp && wget -qO- '%s' | tar -xz && mv telemt %s && chmod +x %s && "+
+		"cd /tmp && %s && mv telemt %s && chmod +x %s && "+
 			"useradd --system --no-create-home --shell /usr/sbin/nologin telemt 2>/dev/null; "+
 			"mkdir -p %s %s && chown telemt:telemt %s",
-		url, TelemetBinaryPath, TelemetBinaryPath,
+		fetch, TelemetBinaryPath, TelemetBinaryPath,
 		TelemetConfigDir, TelemetWorkDir, TelemetWorkDir)
 
 	if output, err := runSSH(client, install); err != nil {
@@ -254,31 +305,12 @@ func UpgradeTelemtRuVDS() error {
 	}
 	arch := strings.TrimSpace(archOut)
 
-	// см. InstallTelemtRuVDS — всегда musl ради переносимости поверх старых glibc.
-	libc := "musl"
-
-	url := fmt.Sprintf(
-		"https://github.com/telemt/telemt/releases/download/%s/telemt-%s-linux-%s.tar.gz",
-		TelemtPinnedVersion, arch, libc)
-
-	// stop сервис, скачиваем во временное место, проверяем что бинарник работает (--version),
-	// только потом замещаем. Если что-то пошло не так — откатываем из .bak.
-	cmd := fmt.Sprintf(`set -e
-		systemctl stop telemt 2>/dev/null || true
-		cp -a %s %s.bak 2>/dev/null || true
-		cd /tmp && rm -f telemt && wget -qO- '%s' | tar -xz
-		test -x /tmp/telemt
-		/tmp/telemt --version >/dev/null 2>&1 || { echo "new binary --version failed"; exit 1; }
-		mv /tmp/telemt %s
-		chmod +x %s
-		systemctl start telemt
-		sleep 1
-		systemctl is-active --quiet telemt || { echo "service failed to start, rolling back"; mv %s.bak %s; systemctl start telemt; exit 2; }
-		rm -f %s.bak
-		echo upgraded
-	`, TelemetBinaryPath, TelemetBinaryPath, url,
-		TelemetBinaryPath, TelemetBinaryPath,
-		TelemetBinaryPath, TelemetBinaryPath, TelemetBinaryPath)
+	// Скачиваем и сверяем во временном месте, проверяем что бинарник работает (--version),
+	// только потом останавливаем сервис и замещаем. Если не стартовал — откат из .bak.
+	cmd, err := telemtUpgradeScript(arch)
+	if err != nil {
+		return err
+	}
 
 	if output, err := runSSH(client, cmd); err != nil {
 		return fmt.Errorf("upgrade %s: %w: %s", TelemtPinnedVersion, err, output)
