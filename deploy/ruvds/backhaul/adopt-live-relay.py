@@ -18,8 +18,10 @@ live_path = sys.argv[2] if len(sys.argv) > 2 else bh.get("relay_config_path", "/
 live = json.load(open(live_path))
 
 # Класс входа — по selector'у, в который его отправляет правило: sel-<класс>.
-cls_of = {tag: rule["outbound"].removeprefix("sel-")
-          for rule in live["route"]["rules"] for tag in rule.get("inbound", [])}
+# Без str.removeprefix: на RuVDS Python 3.8.
+cls_of = {tag: rule["outbound"][len("sel-"):]
+          for rule in live["route"]["rules"] for tag in rule.get("inbound", [])
+          if rule.get("outbound", "").startswith("sel-")}
 
 ports, socks = [], []
 for ib in live["inbounds"]:

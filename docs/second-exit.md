@@ -88,10 +88,15 @@ journalctl -u sing-box -n 20
 ```
 
 **3. Монитор на RuVDS.** Новый `backhaul.json` старый монитор не прочитает
-(неизвестные поля), поэтому сначала бинарник:
+(неизвестные поля), поэтому сначала бинарник. Сборка только статическая: деплой
+на первом выходе собирает бинарник под свою glibc, на RuVDS (Ubuntu 20.04) он не
+запустится.
 
 ```bash
-scp root@<выход 1>:/opt/VpnBot/bin/backhaul-monitor /usr/local/bin/backhaul-monitor.new
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o backhaul-monitor ./cmd/backhaul-monitor
+scp backhaul-monitor root@<RuVDS>:/usr/local/bin/backhaul-monitor.new
+# на RuVDS:
+/usr/local/bin/backhaul-monitor.new -config /etc/vpnbot/backhaul.json -check
 mv /usr/local/bin/backhaul-monitor.new /usr/local/bin/backhaul-monitor
 systemctl restart backhaul-monitor      # соединения не рвёт
 ```
