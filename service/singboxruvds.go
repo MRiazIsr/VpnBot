@@ -103,8 +103,7 @@ func DeploySingboxConfigRuVDS(cfgJSON []byte) error {
 	defer client.Close()
 
 	newPath := SingboxRuVDSConfigPath + ".new"
-	cmd := fmt.Sprintf("mkdir -p /etc/sing-box && cat > %s << 'CFGEOF'\n%s\nCFGEOF",
-		newPath, string(cfgJSON))
+	cmd := secretFileCmd(newPath, cfgJSON)
 	if out, err := runSSH(client, cmd); err != nil {
 		return fmt.Errorf("запись config.json.new: %w: %s", err, out)
 	}

@@ -145,8 +145,7 @@ func DeployXrayConfigRuVDS(cfgJSON []byte) error {
 	}
 
 	newPath := XrayRuVDSConfigPath + ".new"
-	cmd := fmt.Sprintf("mkdir -p %s && cat > %s << 'CFGEOF'\n%s\nCFGEOF",
-		XrayRuVDSConfigDir, newPath, string(cfgJSON))
+	cmd := secretFileCmd(newPath, cfgJSON)
 	if out, err := runSSH(client, cmd); err != nil {
 		return fmt.Errorf("запись config.json.new: %w: %s", err, out)
 	}

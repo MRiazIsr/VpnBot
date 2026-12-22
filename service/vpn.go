@@ -551,8 +551,14 @@ func GenerateAndReload() error {
 // диск под боевым именем — иначе он убьёт sing-box на ближайшем рестарте.
 func writeCheckedConfig(path string, data []byte, check func(path string) error) error {
 	newPath := path + ".new"
-	if err := os.WriteFile(newPath, data, 0644); err != nil {
+	// В конфиге ключи Reality и UUID всех пользователей: чужим он закрыт.
+	os.Remove(newPath) // перезапись сохранила бы права оставшегося файла
+	if err := os.WriteFile(newPath, data, 0640); err != nil {
 		return fmt.Errorf("запись %s: %w", newPath, err)
+	}
+	if err := chownToDirGroup(newPath); err != nil {
+		os.Remove(newPath)
+		return fmt.Errorf("группа %s: %w", newPath, err)
 	}
 	if err := check(newPath); err != nil {
 		os.Remove(newPath)
@@ -632,8 +638,10 @@ func GenerateRuVDSConfig() ([]byte, error) {
 	wgOutbound := BuildWireguardOutbound(wgCfg, hetznerEndpoint)
 
 	cfg := SingBoxConfig{
+		// warn, а не info: info пишет адрес клиента, пользователя и назначение
+		// каждого соединения. На российском узле такой журнал не ведём.
 		Log: LogConfig{
-			Level:     "info",
+			Level:     "warn",
 			Timestamp: true,
 			Output:    "/etc/sing-box/access.log",
 		},

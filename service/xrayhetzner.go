@@ -135,8 +135,7 @@ func DeployXDNSConfig(cfgJSON []byte) error {
 	}
 
 	newPath := XrayXDNSConfigPath + ".new"
-	cmd := fmt.Sprintf("mkdir -p %s && cat > %s << 'CFGEOF'\n%s\nCFGEOF",
-		XrayXDNSConfigDir, newPath, string(cfgJSON))
+	cmd := secretFileCmd(newPath, cfgJSON)
 	if out, err := runLocal(cmd); err != nil {
 		return fmt.Errorf("запись config.json.new: %w: %s", err, out)
 	}

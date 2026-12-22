@@ -81,3 +81,31 @@ func TestGenerateRuVDSConfig_BlocksLocalDestinations(t *testing.T) {
 	}
 	assertLocalDestBlocked(t, b)
 }
+
+// На российском узле не ведётся журнал соединений: уровень info пишет адрес
+// клиента, пользователя и назначение, а на этом сервере есть агент хостера
+// с правами root.
+func TestGenerateRuVDSConfig_DoesNotLogConnections(t *testing.T) {
+	newTrafficTestDB(t)
+	if err := database.DB.AutoMigrate(&database.WireGuardConfig{}, &database.InboundConfig{}); err != nil {
+		t.Fatal(err)
+	}
+	database.DB.Create(&database.WireGuardConfig{Enabled: true, RuVDSPrivateKey: "priv", HetznerPublicKey: "pub"})
+	database.DB.Create(&database.InboundConfig{Tag: "RU-TCP", Protocol: "vless", ListenPort: 2060, TLSType: "reality", Enabled: true, ExitOutbound: "direct"})
+
+	b, err := GenerateRuVDSConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		Log struct {
+			Level string `json:"level"`
+		} `json:"log"`
+	}
+	if err := json.Unmarshal(b, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Log.Level != "warn" && cfg.Log.Level != "error" {
+		t.Fatalf("RuVDS log level %q records every connection; want warn or error", cfg.Log.Level)
+	}
+}
