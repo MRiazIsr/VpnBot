@@ -1,10 +1,14 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
+	"vpnbot/database"
+
+	"github.com/v2fly/v2ray-core/v4/app/stats/command"
 )
 
 func setExitEnv(t *testing.T, n, ip string) {
@@ -154,5 +158,29 @@ func TestExitSyncer_RetryTouchesOnlyStaleExits(t *testing.T) {
 	}
 	if builds != 2 {
 		t.Fatalf("конфиг собирается только когда есть отставшие: ожидали 2 сборки, получили %d", builds)
+	}
+}
+
+// Счётчики выхода читает только vpnbot и всегда со сбросом: всё, что в них
+// лежит, ещё не учтено. Пока vpnbot не работал (перезагрузка управляющего
+// сервера — ровно тот случай, ради которого нужен второй выход), люди ходили
+// через выход. Первое чтение после старта этот трафик терять не должно.
+func TestExitPoller_CountsTrafficFromFirstRead(t *testing.T) {
+	newTrafficTestDB(t)
+	database.DB.Create(&database.User{Username: "alice", UUID: "u1"})
+
+	p := newExitPoller("exit2", func(ctx context.Context, reset bool) ([]*command.Stat, error) {
+		return []*command.Stat{stat("user>>>alice>>>traffic>>>downlink", 500)}, nil
+	})
+	if err := p.poll(); err != nil {
+		t.Fatal(err)
+	}
+
+	var row database.TrafficDaily
+	if err := database.DB.Where("server = ?", "exit2").First(&row).Error; err != nil {
+		t.Fatalf("трафик первого чтения не записан под сервером exit2: %v", err)
+	}
+	if row.Download != 500 {
+		t.Fatalf("ожидали 500 байт, получили %d", row.Download)
 	}
 }

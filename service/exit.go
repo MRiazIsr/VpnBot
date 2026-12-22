@@ -140,20 +140,26 @@ func deployExits(inbounds []database.InboundConfig, users []database.User) error
 
 var exitPollers sync.Map // имя выхода → *statsPoller
 
-// exitPoller — опросчик счётчиков выхода. Один на всё время работы процесса:
-// statsPoller выбрасывает первое чтение после создания.
+// newExitPoller — опросчик счётчиков выхода. primed сразу: счётчики выхода
+// читает только vpnbot и всегда со сбросом, поэтому всё в них ещё не учтено,
+// в том числе трафик за время, пока vpnbot не работал.
+func newExitPoller(name string, query statsQuerier) *statsPoller {
+	return &statsPoller{server: name, query: query, primed: true}
+}
+
+// exitPoller возвращает один и тот же опросчик выхода на всё время работы процесса.
 func exitPoller(ex RemoteExit) *statsPoller {
-	p, _ := exitPollers.LoadOrStore(ex.Name, &statsPoller{
-		server: ex.Name,
-		query: func(ctx context.Context, reset bool) ([]*command.Stat, error) {
-			client, err := sshDial(ex.target)
-			if err != nil {
-				return nil, fmt.Errorf("SSH: %w", err)
-			}
-			dial := func(ctx context.Context, addr string) (net.Conn, error) { return client.Dial("tcp", addr) }
-			return grpcStatsQuerier(ApiAddr, dial, func() { client.Close() })(ctx, reset)
-		},
-	})
+	if p, ok := exitPollers.Load(ex.Name); ok {
+		return p.(*statsPoller)
+	}
+	p, _ := exitPollers.LoadOrStore(ex.Name, newExitPoller(ex.Name, func(ctx context.Context, reset bool) ([]*command.Stat, error) {
+		client, err := sshDial(ex.target)
+		if err != nil {
+			return nil, fmt.Errorf("SSH: %w", err)
+		}
+		dial := func(ctx context.Context, addr string) (net.Conn, error) { return client.Dial("tcp", addr) }
+		return grpcStatsQuerier(ApiAddr, dial, func() { client.Close() })(ctx, reset)
+	}))
 	return p.(*statsPoller)
 }
 
