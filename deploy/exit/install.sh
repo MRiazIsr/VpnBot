@@ -7,6 +7,7 @@
 # меняются: какой выход ответит, решает выбранное плечо.
 #
 # Что делает (идемпотентно, чужого не трогает):
+#   0. BBR для исходящего TCP;
 #   1. адрес BACKEND_HOST на dummy-интерфейсе;
 #   2. sing-box.service с пустым конфигом — настоящий пришлёт vpnbot;
 #   3. backhaul-probe на BACKEND_HOST:PROBE_PORT;
@@ -51,6 +52,18 @@ command -v nft >/dev/null || { log "ставим nftables"; apt-get update -qq &
 
 STATE=/etc/backhaul-exit
 install -d -m 0700 "$STATE"
+
+# ───────────────────── 0. BBR ─────────────────────
+# Выход отдаёт людям трафик через границу, где есть потери. На cubic тот же
+# сервер давал 8 МБ/с против 45–60 МБ/с у выхода с BBR (замер 22.12.2026).
+# Действует на новые соединения, работающие не рвёт.
+log "BBR для исходящего трафика"
+cat > /etc/sysctl.d/99-vpnbot-bbr.conf <<'EOF'
+# Откат: удалить файл и выполнить sysctl -w net.ipv4.tcp_congestion_control=cubic
+net.core.default_qdisc=fq
+net.ipv4.tcp_congestion_control=bbr
+EOF
+sysctl -q -p /etc/sysctl.d/99-vpnbot-bbr.conf || warn "BBR не включился — проверьте ядро (modprobe tcp_bbr)"
 
 # ───────────────────── 1. внутренний адрес ─────────────────────
 # Отдельный юнит, а не netplan/ifupdown: у разных хостеров сеть настроена
