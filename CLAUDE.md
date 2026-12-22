@@ -78,6 +78,15 @@ client → Xray on RuVDS ─┬─ geosite:category-ru, geoip:ru → sing-box on
 - A new user is added through the Xray API (`xray api adu`, `xrayAddedUsers()`), without a restart. Any other change, a removed or blocked user included, restarts Xray (it has no hot reload): sessions of people on these inbounds drop for a second. Removal is not done through the API on purpose: `rmu` leaves the removed user's open connections alive.
 - Xray on RuVDS runs with `"access": "none"` (`xrayRuVDSLog`). Without it Xray writes every connection (client address, site, username) to journald; `loglevel` does not control that.
 
+### Second exit (`service/exit.go`, `docs/second-exit.md`)
+
+An exit is a property of a backhaul leg. Every exit runs the same sing-box config (same inbounds, Reality keys, users, rules), has the internal address `10.9.0.1` and the Xray hop `127.0.0.1:2070`, and owns its legs. All legs sit in one relay selector (`sel-vless`), ranked: both legs of exit 1, then the legs of exit 2. So the relay ports, the Xray config and client profiles do not change when an exit is added.
+
+- vpnbot writes the config locally for exit 1 and delivers a copy to each remote exit. A remote exit keeps the connection log at `warn`. An exit that missed a delivery is retried once a minute; healthy exits are not touched (a delivery reloads sing-box and drops connections).
+- The relay config is generated from `/etc/vpnbot/backhaul.json` only (`backhaul.BuildRelayConfig`): `ports`, `local_socks` (the SOCKS inbound of the Xray entry), `tiers`. On RuVDS rebuild it with `deploy/ruvds/backhaul/relay-rerender.sh`, which refuses to replace the file if a working inbound or leg would disappear. `render-config.sh` builds `backhaul.json` from scratch and refuses to run when the file exists.
+- `probe.backend_ports` in `backhaul.json`: the monitor also opens TCP to these sing-box ports through the leg; one open port is enough. Keep ports of enabled inbounds there.
+- Server side: `deploy/exit/install.sh` (exit role: dummy address, sing-box unit, probe, Reality leg terminator that routes only to its own sing-box, SSH leg user, nft table `inet vpnbot_exit` closing inbound ports from outside); `deploy/ruvds/backhaul/add-exit-leg.sh` (leg adapters on RuVDS).
+
 ## Environment Variables
 
 No server addresses, keys or IDs are hard-coded anywhere in the repository: everything comes from the environment (`.env`, written by the deploy workflow from GitHub Secrets) or is generated on first run (Reality keypair, short_id, user UUIDs).
@@ -90,6 +99,10 @@ Required: `BOT_TOKEN`, `ADMIN_PASSWORD`, `JWT_SECRET`, `SERVER_IP` (no default �
 - `ROUTE_FINAL` — overrides `route.final` tag (default `"direct"`). **On RuVDS:** `wg-out`. On Hetzner: unset.
 
 Note: these are relevant only if `vpnbot` binary runs on that host. Currently `vpnbot` runs only on Hetzner (see topology below).
+
+### Second exit (optional)
+
+- `EXIT2_IP`, `EXIT2_HOST_KEY`, `EXIT2_SSH_USER`, `EXIT2_SSH_PORT`, `EXIT2_SSH_KEY_PATH` — a remote exit server. `GenerateAndReload()` pushes a copy of the local sing-box config to it over SSH with a pinned host key (`service/exit.go`); traffic is polled every 60 s and stored under server `exit2`. Empty `EXIT2_IP` = feature off. A third exit is the same block `EXIT3_*`; blocks are read in order until the first empty `EXIT<n>_IP`.
 
 ### Network Management (optional)
 

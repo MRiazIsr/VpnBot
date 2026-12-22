@@ -5,6 +5,8 @@ import (
 	"log"
 	"strings"
 	"vpnbot/database"
+
+	"golang.org/x/crypto/ssh"
 )
 
 const (
@@ -101,7 +103,12 @@ func DeploySingboxConfigRuVDS(cfgJSON []byte) error {
 		return fmt.Errorf("SSH: %w", err)
 	}
 	defer client.Close()
+	return deploySingboxConfig(client, cfgJSON)
+}
 
+// deploySingboxConfig — запись, проверка и перечитывание конфига sing-box на
+// сервере по готовому соединению. Пути одни и те же на RuVDS и на выходах.
+func deploySingboxConfig(client *ssh.Client, cfgJSON []byte) error {
 	newPath := SingboxRuVDSConfigPath + ".new"
 	cmd := secretFileCmd(newPath, cfgJSON)
 	if out, err := runSSH(client, cmd); err != nil {
@@ -119,7 +126,7 @@ func DeploySingboxConfigRuVDS(cfgJSON []byte) error {
 		SingboxRuVDSServiceName))
 	if strings.TrimSpace(out) == "active" {
 		if _, err := runSSH(client, fmt.Sprintf("systemctl reload %s", SingboxRuVDSServiceName)); err != nil {
-			log.Printf("sing-box RuVDS reload не сработал, пробуем restart: %v", err)
+			log.Printf("sing-box reload по SSH не сработал, пробуем restart: %v", err)
 			runSSH(client, fmt.Sprintf("systemctl restart %s", SingboxRuVDSServiceName))
 		}
 	}

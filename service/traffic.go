@@ -251,8 +251,14 @@ func UpdateTrafficRuVDS() error {
 	return nil
 }
 
-// StartTrafficPolling — фоновые опросы: Hetzner каждые 10 с, RuVDS каждые 60 с.
+// StartTrafficPolling — фоновые опросы: Hetzner каждые 10 с, RuVDS и удалённые
+// выходы каждые 60 с.
 func StartTrafficPolling() {
+	go func() {
+		for range time.Tick(60 * time.Second) {
+			pollExits()
+		}
+	}()
 	go func() {
 		for range time.Tick(10 * time.Second) {
 			if err := UpdateTrafficViaAPI(); err != nil {

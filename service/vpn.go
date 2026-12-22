@@ -543,6 +543,12 @@ func GenerateAndReload() error {
 		}
 	}
 
+	// Удалённые выходы (EXIT2_…) получают копию локального конфига.
+	if err := deployExits(inbounds, users); err != nil {
+		log.Println("exit deploy error:", err)
+		errs = append(errs, err)
+	}
+
 	// XDNS-канал на Hetzner (локальный Xray). Ошибка не мешает остальным шагам.
 	if HasXDNSInbounds() {
 		if err := GenerateAndReloadXDNS(); err != nil {

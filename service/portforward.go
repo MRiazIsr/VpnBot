@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -139,44 +138,30 @@ func applyNftConf(client *ssh.Client, conf string) error {
 }
 
 func sshConnect() (*ssh.Client, error) {
-	ruvdsIP := os.Getenv("RUVDS_IP")
-	if ruvdsIP == "" {
-		return nil, fmt.Errorf("RUVDS_IP не задан")
-	}
+	return sshDial(sshTargetFromEnv("RUVDS_"))
+}
 
-	keyPath := os.Getenv("RUVDS_SSH_KEY_PATH")
-	if keyPath == "" {
-		home, _ := os.UserHomeDir()
-		keyPath = filepath.Join(home, ".ssh", "id_rsa")
+// sshDial подключается к серверу t с закреплённым ключом хоста.
+func sshDial(t sshTarget) (*ssh.Client, error) {
+	if t.ip == "" {
+		return nil, fmt.Errorf("%sIP не задан", t.prefix)
 	}
-
-	keyData, err := os.ReadFile(keyPath)
+	hostKey, err := t.hostKey()
 	if err != nil {
-		return nil, fmt.Errorf("не удалось прочитать SSH ключ %s: %w", keyPath, err)
+		return nil, err
 	}
 
+	keyData, err := os.ReadFile(t.keyPath)
+	if err != nil {
+		return nil, fmt.Errorf("не удалось прочитать SSH ключ %s: %w", t.keyPath, err)
+	}
 	signer, err := ssh.ParsePrivateKey(keyData)
 	if err != nil {
 		return nil, fmt.Errorf("не удалось распарсить SSH ключ: %w", err)
 	}
 
-	user := os.Getenv("RUVDS_SSH_USER")
-	if user == "" {
-		user = "root"
-	}
-
-	port := os.Getenv("RUVDS_SSH_PORT")
-	if port == "" {
-		port = "22"
-	}
-
-	hostKey, err := ruvdsHostKey()
-	if err != nil {
-		return nil, err
-	}
-
 	config := &ssh.ClientConfig{
-		User: user,
+		User: t.user,
 		Auth: []ssh.AuthMethod{
 			ssh.PublicKeys(signer),
 		},
@@ -186,9 +171,9 @@ func sshConnect() (*ssh.Client, error) {
 		Timeout:           10 * time.Second,
 	}
 
-	addr := net.JoinHostPort(ruvdsIP, port)
+	addr := net.JoinHostPort(t.ip, t.port)
 	// Не ssh.Dial: исходящий адрес выбирает dialerFor (см. RUVDS_SOURCE_IP).
-	conn, err := dialerFor(ruvdsIP, config.Timeout).Dial("tcp", addr)
+	conn, err := dialerFor(t.ip, config.Timeout).Dial("tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("не удалось подключиться по SSH к %s: %w", addr, err)
 	}
