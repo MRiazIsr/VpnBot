@@ -170,13 +170,20 @@ func sshConnect() (*ssh.Client, error) {
 		port = "22"
 	}
 
+	hostKey, err := ruvdsHostKey()
+	if err != nil {
+		return nil, err
+	}
+
 	config := &ssh.ClientConfig{
 		User: user,
 		Auth: []ssh.AuthMethod{
 			ssh.PublicKeys(signer),
 		},
-		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
-		Timeout:         10 * time.Second,
+		HostKeyCallback: ssh.FixedHostKey(hostKey),
+		// Иначе сервер предложит ключ другого типа, и сверка не сойдётся.
+		HostKeyAlgorithms: []string{hostKey.Type()},
+		Timeout:           10 * time.Second,
 	}
 
 	addr := net.JoinHostPort(ruvdsIP, port)

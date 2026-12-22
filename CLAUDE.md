@@ -82,6 +82,7 @@ Note: these are relevant only if `vpnbot` binary runs on that host. Currently `v
 - `RUVDS_SSH_USER` — SSH user (default: root)
 - `RUVDS_SSH_KEY_PATH` — Path to SSH private key (default: ~/.ssh/id_rsa)
 - `RUVDS_SSH_PORT` — SSH port (default: 22)
+- `RUVDS_HOST_KEY` — pinned RuVDS host key, `ssh-ed25519 AAAA…`; required for any SSH to RuVDS (no insecure fallback)
 
 ## Production topology (2026-07-11)
 
