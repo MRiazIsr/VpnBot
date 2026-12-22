@@ -60,8 +60,22 @@ Drives both sing-box config generation and subscription links. Key fields:
 - `RealityPrivateKey`, `RealityPublicKey`, `RealityShortIDs`, `Fingerprint`: per-inbound Reality keys + uTLS fingerprint (`"chrome"` for DPI-resistant handshake)
 - `ShadowTLSPassword`, `ShadowTLSVersion`, `CoverDomain`, `InnerMethod`, `InnerPassword`: ShadowTLS-only fields (Protocol="shadowtls")
 - `IsBuiltin`: `true` for original seed configs — cannot be deleted via API, only disabled
+- `Engine`: `""` (sing-box on both servers) | `"xray"` (Xray on RuVDS terminates Reality — see "Xray entry on RuVDS" below). Only `vless` + `reality` over TCP or `xhttp`
 - `Hidden`: the inbound keeps running on the servers but is not offered to people — excluded from `/sub`, `/sub-ruvds` and the bot's connect menu. Used to retire a profile without cutting off its current users; disable (`Enabled=false`) later
 - `Fingerprint` default is `database.DefaultFingerprint` (`"firefox"`); `"random"` and empty values are migrated to it at start, an explicit value is left alone
+
+### Xray entry on RuVDS (`Engine="xray"`, `service/xrayentry.go`)
+
+```
+client → Xray on RuVDS ─┬─ geosite:category-ru, geoip:ru → sing-box on RuVDS (127.0.0.1:2072) → internet
+                        └─ everything else → relay selector (SOCKS 127.0.0.1:11070) → leg → sing-box on Hetzner (127.0.0.1:2070) → internet
+```
+
+- Xray terminates VLESS + Reality (target = the local site `127.0.0.1:8443`, so the inbound's SNI must be a name that site serves), authenticates users by UUID and counts traffic (StatsService on `127.0.0.1:10085`, polled over SSH like the sing-box mirror).
+- Xray never sends user traffic to the network itself. It only splits it between two internal VLESS inbounds of sing-box (`xray-ru`, `xray-exit`, loopback, no TLS, one service UUID derived from `JWT_SECRET` by `hopUUID()`). Those sing-box instances apply `routeRules()`. Reasons: a domain that resolves to `127.0.0.1` bypasses an address-based block unless the name is resolved first, and resolving on the Russian node would show its DNS every site a user visits (`domainStrategy` is `AsIs`); SOCKS would not carry UDP over the TCP leg.
+- Such inbounds are skipped by both sing-box generators (`servedBySingBox()`), exist only on RuVDS (`PortCheck.RuVDSOnly`: health does not compare them with Hetzner) and their ports are opened by `POST /api/xray/ruvds/setup`.
+- Server prerequisites outside vpnbot: a SOCKS inbound `127.0.0.1:11070` → `sel-vless` in `/etc/sing-box-relay/config.json` on RuVDS; `127.0.0.1:2070` in `PermitOpen` of `/etc/ssh/sshd_config.d/60-backhaul.conf` on Hetzner (emergency SSH leg).
+- Any change of users restarts Xray (it has no hot reload): sessions of people on these inbounds drop for a second.
 
 ## Environment Variables
 

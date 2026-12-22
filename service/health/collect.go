@@ -13,26 +13,7 @@ func Collect() []SignalResult {
 	var out []SignalResult
 
 	for _, pc := range service.CheckAllInboundPorts() {
-		svc := fmt.Sprintf("inbound:%d", pc.Port)
-		label := fmt.Sprintf("%s :%d (%s)", pc.Protocol, pc.Port, pc.Tag)
-		bothDown := !pc.RuVDSReachable && !pc.HetznerReachable
-		oneDown := pc.RuVDSReachable != pc.HetznerReachable
-		reason := ""
-		if bothDown {
-			reason = "порт недоступен (RuVDS и Hetzner)"
-		} else if oneDown {
-			if !pc.RuVDSReachable {
-				reason = "RuVDS-цепочка недоступна, Hetzner ок"
-			} else {
-				reason = "Hetzner недоступен, RuVDS ок"
-			}
-		}
-		out = append(out, SignalResult{
-			Service: svc, Label: label,
-			Bad:     bothDown,
-			Partial: oneDown,
-			Reason:  reason,
-		})
+		out = append(out, signalFor(pc))
 	}
 
 	return out
@@ -47,3 +28,32 @@ func Collect() []SignalResult {
 //
 // Здоровье MTProto надо мерить доставкой через плечо, а не текстом в журнале;
 // пока такой пробы нет, сигнала нет.
+
+// signalFor — сигнал по одному входу. Вход, который есть только на RuVDS
+// (маска, вход на Xray), с Hetzner не сверяется: там его порта нет.
+func signalFor(pc service.PortCheck) SignalResult {
+	res := SignalResult{
+		Service: fmt.Sprintf("inbound:%d", pc.Port),
+		Label:   fmt.Sprintf("%s :%d (%s)", pc.Protocol, pc.Port, pc.Tag),
+	}
+	if pc.RuVDSOnly {
+		if !pc.RuVDSReachable {
+			res.Bad = true
+			res.Reason = "порт недоступен (RuVDS)"
+		}
+		return res
+	}
+	bothDown := !pc.RuVDSReachable && !pc.HetznerReachable
+	oneDown := pc.RuVDSReachable != pc.HetznerReachable
+	if bothDown {
+		res.Reason = "порт недоступен (RuVDS и Hetzner)"
+	} else if oneDown {
+		if !pc.RuVDSReachable {
+			res.Reason = "RuVDS-цепочка недоступна, Hetzner ок"
+		} else {
+			res.Reason = "Hetzner недоступен, RuVDS ок"
+		}
+	}
+	res.Bad, res.Partial = bothDown, oneDown
+	return res
+}

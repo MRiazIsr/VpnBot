@@ -46,6 +46,23 @@ func trimInboundStrings(input *database.InboundConfig) {
 // validateInboundCombination проверяет совместимость полей инбаунда.
 // Возвращает текст ошибки или пустую строку если всё ок.
 func validateInboundCombination(input *database.InboundConfig) string {
+	// engine=xray: вход на Xray на RuVDS. Он умеет только VLESS + Reality
+	// поверх TCP или XHTTP (см. service/xrayentry.go).
+	if input.Engine != "" && input.Engine != "xray" {
+		return "Engine must be empty or 'xray'"
+	}
+	if input.Engine == "xray" {
+		if input.Protocol != "" && input.Protocol != "vless" {
+			return "Engine 'xray' requires protocol 'vless'"
+		}
+		if input.TLSType != "" && input.TLSType != "reality" {
+			return "Engine 'xray' requires tls_type 'reality'"
+		}
+		if input.Transport != "" && input.Transport != "xhttp" {
+			return "Engine 'xray' supports only TCP (empty transport) or 'xhttp'"
+		}
+	}
+
 	// hysteria2: только certificate, user_type=hy2, без transport и flow
 	if input.Protocol == "hysteria2" {
 		if input.TLSType != "" && input.TLSType != "certificate" {

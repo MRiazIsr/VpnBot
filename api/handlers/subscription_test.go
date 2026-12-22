@@ -37,3 +37,21 @@ func TestSubscriptionUserinfo(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestValidateInboundCombination_Engine(t *testing.T) {
+	ok := database.InboundConfig{Protocol: "vless", Engine: "xray", TLSType: "reality", Transport: "xhttp", UserType: "new"}
+	if msg := validateInboundCombination(&ok); msg != "" {
+		t.Fatalf("valid xray entry rejected: %s", msg)
+	}
+	for name, ib := range map[string]database.InboundConfig{
+		"unknown engine":  {Protocol: "vless", Engine: "v2ray"},
+		"grpc transport":  {Protocol: "vless", Engine: "xray", TLSType: "reality", Transport: "grpc", UserType: "new"},
+		"hysteria2":       {Protocol: "hysteria2", Engine: "xray"},
+		"certificate tls": {Protocol: "vless", Engine: "xray", TLSType: "certificate"},
+	} {
+		ib := ib
+		if msg := validateInboundCombination(&ib); msg == "" {
+			t.Errorf("%s must be rejected", name)
+		}
+	}
+}

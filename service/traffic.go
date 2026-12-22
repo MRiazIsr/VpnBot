@@ -184,7 +184,7 @@ func (p *statsPoller) poll() error {
 }
 
 // grpcStatsQuerier — QueryStats через gRPC с заданным dialer'ом.
-func grpcStatsQuerier(dial func(ctx context.Context, addr string) (net.Conn, error), cleanup func()) statsQuerier {
+func grpcStatsQuerier(apiAddr string, dial func(ctx context.Context, addr string) (net.Conn, error), cleanup func()) statsQuerier {
 	return func(ctx context.Context, reset bool) ([]*command.Stat, error) {
 		if cleanup != nil {
 			defer cleanup()
@@ -193,7 +193,7 @@ func grpcStatsQuerier(dial func(ctx context.Context, addr string) (net.Conn, err
 		if dial != nil {
 			opts = append(opts, grpc.WithContextDialer(dial))
 		}
-		conn, err := grpc.DialContext(ctx, ApiAddr, opts...)
+		conn, err := grpc.DialContext(ctx, apiAddr, opts...)
 		if err != nil {
 			return nil, err
 		}
@@ -206,7 +206,7 @@ func grpcStatsQuerier(dial func(ctx context.Context, addr string) (net.Conn, err
 	}
 }
 
-var hetznerPoller = &statsPoller{server: "hetzner", query: grpcStatsQuerier(nil, nil)}
+var hetznerPoller = &statsPoller{server: "hetzner", query: grpcStatsQuerier(ApiAddr, nil, nil)}
 
 var ruvdsPoller = &statsPoller{server: "ruvds", query: func(ctx context.Context, reset bool) ([]*command.Stat, error) {
 	client, err := sshConnect()
@@ -214,7 +214,19 @@ var ruvdsPoller = &statsPoller{server: "ruvds", query: func(ctx context.Context,
 		return nil, fmt.Errorf("SSH: %w", err)
 	}
 	dial := func(ctx context.Context, addr string) (net.Conn, error) { return client.Dial("tcp", addr) }
-	return grpcStatsQuerier(dial, func() { client.Close() })(ctx, reset)
+	return grpcStatsQuerier(ApiAddr, dial, func() { client.Close() })(ctx, reset)
+}}
+
+// xrayRuVDSPoller — счётчики Xray на RuVDS (входы с Engine == "xray"). Формат
+// имён тот же, что у sing-box, поэтому учёт и лимиты работают без изменений.
+var xrayRuVDSPoller = &statsPoller{server: "ruvds", query: func(ctx context.Context, reset bool) ([]*command.Stat, error) {
+	client, err := sshConnect()
+	if err != nil {
+		return nil, fmt.Errorf("SSH: %w", err)
+	}
+	dial := func(ctx context.Context, addr string) (net.Conn, error) { return client.Dial("tcp", addr) }
+	stats, err := grpcStatsQuerier(fmt.Sprintf("127.0.0.1:%d", XrayAPIPort), dial, func() { client.Close() })(ctx, reset)
+	return withoutInboundStat(stats, "api-in"), err
 }}
 
 // UpdateTrafficViaAPI — опрос локального (Hetzner) sing-box.
@@ -227,7 +239,16 @@ func UpdateTrafficRuVDS() error {
 	if !IsRuVDSEnabled() {
 		return nil
 	}
-	return ruvdsPoller.poll()
+	if err := ruvdsPoller.poll(); err != nil {
+		return err
+	}
+	if !HasEnabledXrayEntry() {
+		return nil
+	}
+	if err := xrayRuVDSPoller.poll(); err != nil {
+		return fmt.Errorf("xray: %w", err)
+	}
+	return nil
 }
 
 // StartTrafficPolling — фоновые опросы: Hetzner каждые 10 с, RuVDS каждые 60 с.

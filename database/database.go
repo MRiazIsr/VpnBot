@@ -239,6 +239,10 @@ type InboundConfig struct {
 	Enabled       bool   `gorm:"default:true" json:"enabled"`
 	IsBuiltin     bool   `gorm:"default:false" json:"is_builtin"`
 	SortOrder     int    `gorm:"default:0" json:"sort_order"`
+	// Engine — кто обслуживает вход. "" — sing-box на обоих серверах, как
+	// раньше. "xray" — Xray на RuVDS: Reality завершается на российском узле,
+	// дальше трафик уходит в sing-box (см. service/xrayentry.go).
+	Engine string `json:"engine"`
 	// Hidden — вход работает на сервере, но людям не выдаётся: его нет ни в
 	// подписке, ни в меню бота. Так профиль убирают без обрыва у тех, кто им
 	// уже пользуется; выключают вход (Enabled) позже.

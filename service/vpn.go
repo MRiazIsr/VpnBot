@@ -275,7 +275,7 @@ func buildUserNames(users []database.User) []string {
 // Hetzner, service/xrayxdns.go). Такой инбаунд в sing-box конфиге = FATAL
 // "unknown inbound type" и неподнимающийся sing-box.
 func servedBySingBox(ib database.InboundConfig) bool {
-	return ib.Protocol != "mask" && ib.Protocol != "xdns"
+	return ib.Protocol != "mask" && ib.Protocol != "xdns" && ib.Engine != "xray"
 }
 
 // buildInboundGroup возвращает 1+ sing-box inbound-объектов для одной DB-записи.
@@ -461,6 +461,13 @@ func buildSingBoxConfig(inbounds []database.InboundConfig, users []database.User
 		}
 	}
 
+	// Зарубежный выход для входов на Xray (см. xrayentry.go): общие запреты
+	// стоят раньше правил инбаундов, поэтому действуют и на него.
+	if hasXrayEntry(inbounds) {
+		singboxInbounds = append(singboxInbounds, hopInbound(xrayExitHopTag, XrayExitHopPort))
+		perInboundRules = append(perInboundRules, RouteRule{Inbound: []string{xrayExitHopTag}, Outbound: "direct"})
+	}
+
 	outbounds := []any{}
 	if extraOutbound != nil {
 		outbounds = append(outbounds, extraOutbound)
@@ -634,6 +641,12 @@ func GenerateRuVDSConfig() ([]byte, error) {
 		}
 	}
 
+	// Российский выход для входов на Xray: трафик к российским доменам.
+	if hasXrayEntry(inbounds) {
+		singboxInbounds = append(singboxInbounds, hopInbound(xrayRuHopTag, XrayRuHopPort))
+		perInboundRules = append(perInboundRules, RouteRule{Inbound: []string{xrayRuHopTag}, Outbound: "direct"})
+	}
+
 	hetznerEndpoint := GetHetznerServerIP()
 	wgOutbound := BuildWireguardOutbound(wgCfg, hetznerEndpoint)
 
@@ -676,7 +689,7 @@ func GenerateRuVDSConfig() ([]byte, error) {
 // а возвращается отдельным сообщением.
 //
 // Xray-шаг целиком пропускается, если в БД вообще нет ни одной записи
-// Protocol="mask" (HasMaskInbounds) — иначе каждый reload инбаундов без
+// Protocol="mask" (HasXrayRuVDSInbounds) — иначе каждый reload инбаундов без
 // масок всё равно ходил бы по SSH на RuVDS и мог бы остановить Xray, которого
 // там даже не должно быть.
 func GenerateAndReloadRuVDS() error {
@@ -697,7 +710,7 @@ func reloadRuVDSConfigs() error {
 	if err := DeploySingboxConfigRuVDS(cfgJSON); err != nil {
 		return err
 	}
-	if !HasMaskInbounds() {
+	if !HasXrayRuVDSInbounds() {
 		return nil
 	}
 	xrayJSON, err := GenerateXrayRuVDSConfig()

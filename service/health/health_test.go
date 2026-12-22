@@ -3,6 +3,8 @@ package health
 import (
 	"testing"
 	"time"
+
+	"vpnbot/service"
 )
 
 func TestStatusString(t *testing.T) {
@@ -106,5 +108,28 @@ func TestEvaluate_AlertAfterFiresOnConsecutiveFailures(t *testing.T) {
 	s3, tr := Evaluate(s2, []SignalResult{sig("s", true, false)}, cfg, time.Now())
 	if s3["s"].Status != StatusDown || len(tr) != 1 {
 		t.Fatalf("третья подряд неудача должна дать DOWN, получили %v / %v", s3["s"].Status, tr)
+	}
+}
+
+// Вход, который обслуживает Xray на RuVDS, на Hetzner не слушает вовсе.
+// Сравнивать его с Hetzner нельзя: получилась бы вечная ложная тревога.
+func TestSignalFor_RuVDSOnlyInboundIgnoresHetzner(t *testing.T) {
+	up := signalFor(service.PortCheck{Port: 2063, Protocol: "tcp", Tag: "RU-X-XHTTP", RuVDSOnly: true, RuVDSReachable: true})
+	if up.Bad || up.Partial || up.Reason != "" {
+		t.Fatalf("reachable RuVDS-only inbound must be healthy, got %+v", up)
+	}
+	down := signalFor(service.PortCheck{Port: 2063, Protocol: "tcp", Tag: "RU-X-XHTTP", RuVDSOnly: true})
+	if !down.Bad || down.Partial || down.Reason == "" {
+		t.Fatalf("unreachable RuVDS-only inbound must be bad with a reason, got %+v", down)
+	}
+}
+
+func TestSignalFor_ChainInboundKeepsEarlyWarning(t *testing.T) {
+	s := signalFor(service.PortCheck{Port: 2056, Protocol: "tcp", Tag: "DE-XHTTP", RuVDSReachable: true})
+	if s.Bad || !s.Partial || s.Reason != "Hetzner недоступен, RuVDS ок" {
+		t.Fatalf("one leg down must stay an early warning, got %+v", s)
+	}
+	if s.Service != "inbound:2056" {
+		t.Fatalf("service id changed: %q", s.Service)
 	}
 }

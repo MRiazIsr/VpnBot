@@ -105,15 +105,26 @@ WantedBy=multi-user.target
 func GenerateXrayRuVDSConfig() ([]byte, error) {
 	var inbounds []database.InboundConfig
 	database.DB.Where("enabled = ?", true).Order("sort_order").Find(&inbounds)
-	return buildXrayConfig(inbounds)
+	var users []database.User
+	database.DB.Where("status = ?", "active").Find(&users)
+	return buildXrayRuVDSConfig(inbounds, users, hopUUID())
 }
 
-// HasMaskInbounds — есть ли в БД хотя бы одна запись Protocol="mask", в любом
-// состоянии Enabled. Используется чтобы не ходить по SSH на RuVDS ради Xray
-// на каждый reload, если mask-инбаундов в системе вообще не заведено.
-func HasMaskInbounds() bool {
+// HasEnabledXrayEntry — есть ли включённые входы, которые обслуживает Xray
+// (Engine == "xray"). От этого зависит опрос его счётчиков.
+func HasEnabledXrayEntry() bool {
 	var count int64
-	database.DB.Model(&database.InboundConfig{}).Where("protocol = ?", "mask").Count(&count)
+	database.DB.Model(&database.InboundConfig{}).Where("enabled = ? AND engine = ?", true, "xray").Count(&count)
+	return count > 0
+}
+
+// HasXrayRuVDSInbounds — есть ли в БД записи, которые обслуживает Xray на RuVDS:
+// маски и входы с Engine == "xray", в любом состоянии Enabled. Используется,
+// чтобы не ходить по SSH на RuVDS ради Xray на каждый reload, если таких
+// записей в системе вообще нет.
+func HasXrayRuVDSInbounds() bool {
+	var count int64
+	database.DB.Model(&database.InboundConfig{}).Where("protocol = ? OR engine = ?", "mask", "xray").Count(&count)
 	return count > 0
 }
 
@@ -233,10 +244,10 @@ func XrayRuVDSLogs(lines int) (string, error) {
 	return out, nil
 }
 
-// openRuVDSMaskPorts — ufw allow для портов всех enabled mask-инбаундов.
+// openRuVDSMaskPorts — ufw allow для портов всех включённых входов Xray: масок и входов с Engine == "xray".
 func openRuVDSMaskPorts() {
 	var inbounds []database.InboundConfig
-	database.DB.Where("enabled = ? AND protocol = ?", true, "mask").Find(&inbounds)
+	database.DB.Where("enabled = ? AND (protocol = ? OR engine = ?)", true, "mask", "xray").Find(&inbounds)
 	if len(inbounds) == 0 {
 		return
 	}
@@ -246,7 +257,7 @@ func openRuVDSMaskPorts() {
 	}
 	defer client.Close()
 	for _, ib := range inbounds {
-		runSSH(client, fmt.Sprintf("ufw allow %d/tcp comment 'xray mask RuVDS' 2>/dev/null; true", ib.ListenPort))
+		runSSH(client, fmt.Sprintf("ufw allow %d/tcp comment 'xray RuVDS' 2>/dev/null; true", ib.ListenPort))
 	}
 }
 

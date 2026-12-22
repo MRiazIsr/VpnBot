@@ -15,6 +15,9 @@ type PortCheck struct {
 	Port     int    `json:"port"`
 	Protocol string `json:"protocol"`
 	Tag      string `json:"tag,omitempty"`
+	// RuVDSOnly — вход обслуживается только на RuVDS (маска, вход на Xray):
+	// на Hetzner его порта нет, и сверять с Hetzner нечего.
+	RuVDSOnly bool `json:"ruvds_only,omitempty"`
 
 	// Проверка через RuVDS (полная цепочка: клиент → RuVDS → Hetzner)
 	RuVDSReachable bool   `json:"ruvds_reachable"`
@@ -105,9 +108,10 @@ func CheckAllInboundPorts() []PortCheck {
 		}
 
 		check := PortCheck{
-			Port:     ib.ListenPort,
-			Protocol: inboundNetProtocol(ib),
-			Tag:      ib.Tag,
+			Port:      ib.ListenPort,
+			Protocol:  inboundNetProtocol(ib),
+			Tag:       ib.Tag,
+			RuVDSOnly: ib.Protocol == "mask" || ib.Engine == "xray",
 		}
 
 		// TCP-проверка через RuVDS (полная цепочка)
@@ -121,7 +125,7 @@ func CheckAllInboundPorts() []PortCheck {
 		}
 
 		// Прямая TCP-проверка Hetzner
-		if hetznerIP != "" {
+		if hetznerIP != "" && !check.RuVDSOnly {
 			ok, ms, err := checkPortRetry(hetznerIP, ib.ListenPort, timeout)
 			check.HetznerReachable = ok
 			check.HetznerLatencyMs = ms
