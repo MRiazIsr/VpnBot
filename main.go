@@ -76,8 +76,10 @@ func main() {
 	r := gin.Default()
 	router.SetupRouter(r, jwtSecret)
 
-	log.Println("Server starting on :8085")
-	if err := r.Run(":8085"); err != nil {
+	// Только loopback: снаружи API отдаёт Caddy. На всех адресах его достал бы
+	// клиент VPN через публичный адрес сервера, который правила sing-box не закрывают.
+	log.Println("Server starting on 127.0.0.1:8085")
+	if err := r.Run("127.0.0.1:8085"); err != nil {
 		log.Fatal("Failed to start server:", err)
 	}
 }

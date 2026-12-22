@@ -139,23 +139,16 @@ func TestBuildSingBoxConfig_PerInboundRule(t *testing.T) {
 		RealityShortIDs: database.JSONStringArray{"abcd"},
 	}
 	cfg := buildSingBoxConfig([]database.InboundConfig{ib}, nil, nil, "")
-	n := len(torrentBlockRules())
-	if len(cfg.Route.Rules) < n+2 {
-		t.Fatalf("expected >=%d rules, got %d", n+2, len(cfg.Route.Rules))
-	}
-	first := cfg.Route.Rules[n]
-	if len(first.Inbound) != 1 || first.Inbound[0] != "vless-direct-xhttp" || first.Outbound != "direct" {
-		t.Fatalf("expected first rule after torrent block to route direct-xhttp→direct, got %+v", first)
-	}
-	found := false
+	// Место правила среди запретов проверяют assertTorrentBlockFirst и
+	// assertLocalDestBlocked; здесь — что оно есть и ведёт куда задано.
+	found := 0
 	for _, r := range cfg.Route.Rules {
-		if len(r.IPCIDR) > 0 && r.Outbound == "block" {
-			found = true
-			break
+		if len(r.Inbound) == 1 && r.Inbound[0] == "vless-direct-xhttp" && r.Outbound == "direct" {
+			found++
 		}
 	}
-	if !found {
-		t.Fatal("bogon block rule missing")
+	if found != 1 {
+		t.Fatalf("expected exactly one rule routing vless-direct-xhttp→direct, got %d in %+v", found, cfg.Route.Rules)
 	}
 }
 

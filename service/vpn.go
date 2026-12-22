@@ -474,18 +474,6 @@ func buildSingBoxConfig(inbounds []database.InboundConfig, users []database.User
 		finalTag = "direct"
 	}
 
-	bogonRule := RouteRule{
-		IPCIDR: []string{
-			"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
-			"169.254.0.0/16", "224.0.0.0/4", "240.0.0.0/4",
-			"0.0.0.0/8", "100.64.0.0/10",
-			"fc00::/7", "fe80::/10", "ff00::/8", "::/128",
-		},
-		Outbound: "block",
-	}
-	rules := append(torrentBlockRules(), perInboundRules...)
-	rules = append(rules, bogonRule)
-
 	return SingBoxConfig{
 		Log: LogConfig{
 			Level:     "info",
@@ -496,7 +484,7 @@ func buildSingBoxConfig(inbounds []database.InboundConfig, users []database.User
 		Inbounds:     singboxInbounds,
 		Outbounds:    outbounds,
 		Route: &RouteConfig{
-			Rules: rules,
+			Rules: routeRules(perInboundRules),
 			Final: finalTag,
 		},
 	}
@@ -657,7 +645,7 @@ func GenerateRuVDSConfig() ([]byte, error) {
 			OutboundConfig{Type: "block", Tag: "block"},
 		},
 		Route: &RouteConfig{
-			Rules: append(torrentBlockRules(), perInboundRules...),
+			Rules: routeRules(perInboundRules),
 			// Не "wg-out". Туннель wg0 RuVDS↔Hetzner не передал ни одного
 			// пакета за всё время существования: 02.08.2026 счётчик правила
 			// ufw на udp/51820 показывал packets 0, `wg show` — ноль
