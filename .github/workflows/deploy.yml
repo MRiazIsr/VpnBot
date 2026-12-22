@@ -15,11 +15,14 @@ jobs:
           mkdir -p ~/.ssh
           echo "${{ secrets.HETZNER_SSH_KEY }}" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -H ${{ secrets.HETZNER_HOST }} >> ~/.ssh/known_hosts 2>/dev/null
+          # Ключ хоста закреплён в секрете (строка вида "ssh-ed25519 AAAA…"):
+          # через это соединение идут все секреты, верить первому ответившему нельзя.
+          test -n "${{ secrets.HETZNER_HOST_KEY }}" || { echo "секрет HETZNER_HOST_KEY не задан"; exit 1; }
+          echo "${{ secrets.HETZNER_HOST }} ${{ secrets.HETZNER_HOST_KEY }}" > ~/.ssh/known_hosts
 
       - name: Deploy RuVDS SSH key
         run: |
-          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no \
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes \
             ${{ secrets.HETZNER_USERNAME }}@${{ secrets.HETZNER_HOST }} bash -s << KEYSCRIPT
           if [ -n "${{ secrets.RUVDS_SSH_KEY }}" ]; then
             mkdir -p /root/.ssh
@@ -33,7 +36,7 @@ jobs:
 
       - name: Write environment file
         run: |
-          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no \
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes \
             ${{ secrets.HETZNER_USERNAME }}@${{ secrets.HETZNER_HOST }} bash -s << ENVSCRIPT
           cat > /opt/VpnBot/.env << 'ENVEOF'
           BOT_TOKEN=${{ secrets.BOT_TOKEN }}
@@ -66,7 +69,7 @@ jobs:
 
       - name: Migrate systemd to EnvironmentFile
         run: |
-          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no \
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes \
             ${{ secrets.HETZNER_USERNAME }}@${{ secrets.HETZNER_HOST }} bash -s << 'SVCSCRIPT'
           SERVICE_FILE="/etc/systemd/system/vpnbot.service"
 
@@ -97,7 +100,7 @@ jobs:
 
       - name: Build and deploy application
         run: |
-          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no \
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes \
             ${{ secrets.HETZNER_USERNAME }}@${{ secrets.HETZNER_HOST }} bash -s << 'REMOTE_SCRIPT'
           set -ex
 
