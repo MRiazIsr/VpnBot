@@ -5,8 +5,10 @@ import (
 	"encoding/base64"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"vpnbot/database"
 
@@ -181,13 +183,11 @@ func detectDefaultIface() string {
 	return iface
 }
 
-// EnsureHetznerWG настраивает wg-quick@wg0 на Hetzner локально. Идемпотентна.
-func EnsureHetznerWG(cfg database.WireGuardConfig) error {
-	if err := ensureWireGuardToolsInstalled(); err != nil {
-		return err
-	}
+var wgIfaceRe = regexp.MustCompile(`^[A-Za-z0-9_.@-]{1,15}$`)
 
-	iface := detectDefaultIface()
+// buildHetznerWGConf — текст /etc/wireguard/wg0.conf. Вынесен из EnsureHetznerWG,
+// чтобы содержимое проверялось без установки пакетов и systemctl.
+func buildHetznerWGConf(cfg database.WireGuardConfig, iface string) (string, error) {
 	wgIP := cfg.HetznerWGIP
 	if wgIP == "" {
 		wgIP = "10.8.0.1"
@@ -199,6 +199,17 @@ func EnsureHetznerWG(cfg database.WireGuardConfig) error {
 	ruvdsWGIP := cfg.RuVDSWGIP
 	if ruvdsWGIP == "" {
 		ruvdsWGIP = "10.8.0.2"
+	}
+
+	// wg-quick исполняет строки PostUp от root, а значения подставляются в
+	// файл как есть: перевод строки в адресе добавил бы свою команду.
+	for name, ip := range map[string]string{"hetzner_wg_ip": wgIP, "ruvds_wg_ip": ruvdsWGIP} {
+		if p := net.ParseIP(ip); p == nil || p.To4() == nil {
+			return "", fmt.Errorf("wireguard: %s — не IPv4-адрес: %q", name, ip)
+		}
+	}
+	if !wgIfaceRe.MatchString(iface) {
+		return "", fmt.Errorf("wireguard: недопустимое имя интерфейса %q", iface)
 	}
 
 	// MASQUERADE + FORWARD ACCEPT для wg0↔eth0.
@@ -225,6 +236,19 @@ AllowedIPs = %s/32
 		iface, iface, iface,
 		iface, iface, iface,
 		cfg.RuVDSPublicKey, ruvdsWGIP)
+	return wgConf, nil
+}
+
+// EnsureHetznerWG настраивает wg-quick@wg0 на Hetzner локально. Идемпотентна.
+func EnsureHetznerWG(cfg database.WireGuardConfig) error {
+	if err := ensureWireGuardToolsInstalled(); err != nil {
+		return err
+	}
+
+	wgConf, err := buildHetznerWGConf(cfg, detectDefaultIface())
+	if err != nil {
+		return err
+	}
 
 	if err := os.MkdirAll("/etc/wireguard", 0700); err != nil {
 		return fmt.Errorf("mkdir /etc/wireguard: %w", err)

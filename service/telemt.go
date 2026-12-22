@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"regexp"
 	"runtime"
 	"strings"
 	"vpnbot/database"
@@ -152,13 +153,33 @@ func altVariant(cfg database.TelemetConfig) telemtVariant {
 
 // BuildTelemetConfigTOML строит TOML-конфиг боевого telemt в виде байтов.
 // Используется обоими хостами: локальная запись на Hetzner и SSH-деплой на RuVDS.
-func BuildTelemetConfigTOML(cfg database.TelemetConfig) []byte {
+func BuildTelemetConfigTOML(cfg database.TelemetConfig) ([]byte, error) {
 	return buildTelemtConfigTOMLFor(cfg, mainVariant(cfg))
 }
 
-func buildTelemtConfigTOMLFor(cfg database.TelemetConfig, v telemtVariant) []byte {
+// Значения из базы идут в TOML и в shell heredoc (деплой на RuVDS от root)
+// без экранирования. Поэтому всё, что не похоже на имя хоста, hex-строку или
+// голый ключ TOML, в конфиг не попадает.
+var (
+	telemtDomainRe = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
+	telemtHex32Re  = regexp.MustCompile(`^[0-9a-fA-F]{32}$`)
+	telemtLabelRe  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+)
+
+func buildTelemtConfigTOMLFor(cfg database.TelemetConfig, v telemtVariant) ([]byte, error) {
+	if !telemtDomainRe.MatchString(v.TLSDomain) {
+		return nil, fmt.Errorf("telemt: недопустимый tls_domain %q", v.TLSDomain)
+	}
+	if cfg.ProxyTag != "" && !telemtHex32Re.MatchString(cfg.ProxyTag) {
+		return nil, fmt.Errorf("telemt: proxy_tag должен состоять из 32 hex-символов")
+	}
+
+	// Только активные: секрет заблокированного или просроченного пользователя
+	// в конфиге означал бы, что его старая ссылка продолжает работать.
+	var activeIDs []uint
+	database.DB.Model(&database.User{}).Where("status = ?", "active").Pluck("id", &activeIDs)
 	var telemetUsers []database.TelemetUser
-	database.DB.Where("telemet_config_id = ?", cfg.ID).Find(&telemetUsers)
+	database.DB.Where("telemet_config_id = ? AND user_id IN ?", cfg.ID, activeIDs).Find(&telemetUsers)
 
 	port := v.Port
 	tlsDomain := v.TLSDomain
@@ -213,10 +234,14 @@ func buildTelemtConfigTOMLFor(cfg database.TelemetConfig, v telemtVariant) []byt
 
 	sb.WriteString("[access.users]\n")
 	for _, tu := range telemetUsers {
+		if !telemtLabelRe.MatchString(tu.Label) || !telemtHex32Re.MatchString(tu.Secret) {
+			log.Printf("telemt: запись пользователя id=%d пропущена: небезопасное имя или секрет", tu.UserID)
+			continue
+		}
 		sb.WriteString(fmt.Sprintf("%s = \"%s\"\n", tu.Label, tu.Secret))
 	}
 
-	return []byte(sb.String())
+	return []byte(sb.String()), nil
 }
 
 // GenerateTelemetConfig пишет TOML-конфиг telemt локально на Hetzner.
@@ -225,7 +250,11 @@ func buildTelemtConfigTOMLFor(cfg database.TelemetConfig, v telemtVariant) []byt
 // при старте, а лишний рестарт рвёт живые сессии пользователей.
 func GenerateTelemetConfig(cfg database.TelemetConfig) (bool, error) {
 	os.MkdirAll(TelemetConfigDir, 0755)
-	changed, err := writeTelemtConfigIfChanged(TelemetConfigPath, BuildTelemetConfigTOML(cfg))
+	mainTOML, err := BuildTelemetConfigTOML(cfg)
+	if err != nil {
+		return false, err
+	}
+	changed, err := writeTelemtConfigIfChanged(TelemetConfigPath, mainTOML)
 	if err != nil {
 		return false, err
 	}
@@ -235,8 +264,11 @@ func GenerateTelemetConfig(cfg database.TelemetConfig) (bool, error) {
 	// получит ссылку на имя, которого в его конфиге нет, и не подключится.
 	if cfg.AltTLSDomain != "" {
 		os.MkdirAll(TelemetAltConfigDir, 0755)
-		altChanged, err := writeTelemtConfigIfChanged(
-			TelemetAltConfigPath, buildTelemtConfigTOMLFor(cfg, altVariant(cfg)))
+		altChanged := false
+		altTOML, err := buildTelemtConfigTOMLFor(cfg, altVariant(cfg))
+		if err == nil {
+			altChanged, err = writeTelemtConfigIfChanged(TelemetAltConfigPath, altTOML)
+		}
 		if err != nil {
 			log.Println("Ошибка записи конфига второго telemt:", err)
 		} else if altChanged {

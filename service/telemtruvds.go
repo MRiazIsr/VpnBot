@@ -309,7 +309,11 @@ func SetupTelemtRuVDS() error {
 	// Используем общие секреты пользователей из БД
 	SyncTelemetUsers()
 
-	if err := DeployTelemtConfigRuVDS(BuildTelemetConfigTOML(cfg)); err != nil {
+	tomlBytes, err := BuildTelemetConfigTOML(cfg)
+	if err != nil {
+		return err
+	}
+	if err := DeployTelemtConfigRuVDS(tomlBytes); err != nil {
 		return err
 	}
 	if err := EnsureTelemtRuVDSService(); err != nil {
@@ -344,7 +348,11 @@ func GenerateAndReloadTelemtRuVDS() error {
 	if !cfg.RuVDSEnabled {
 		return nil
 	}
-	if err := DeployTelemtConfigRuVDS(BuildTelemetConfigTOML(cfg)); err != nil {
+	tomlBytes, err := BuildTelemetConfigTOML(cfg)
+	if err != nil {
+		return err
+	}
+	if err := DeployTelemtConfigRuVDS(tomlBytes); err != nil {
 		return err
 	}
 	return ReloadTelemtRuVDS()

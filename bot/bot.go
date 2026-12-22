@@ -641,6 +641,11 @@ func telemetLinksFor(telegramID int64) (links telemetLinks, created bool, err er
 	if err := database.DB.Where("telegram_id = ?", telegramID).First(&user).Error; err != nil {
 		return out, false, fmt.Errorf("❌ Пользователь не найден.")
 	}
+	// Кнопка живёт и в старых сообщениях: без проверки заблокированный
+	// получал рабочую ссылку, а секрет создавался заново.
+	if user.Status != "active" {
+		return out, false, fmt.Errorf("⛔ Ваш доступ отключён.")
+	}
 
 	var cfg database.TelemetConfig
 	if err := database.DB.First(&cfg).Error; err != nil || !cfg.Enabled {
