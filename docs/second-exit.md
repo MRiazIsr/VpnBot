@@ -35,7 +35,8 @@
 3. Меняется адрес и, возможно, страна выхода. Часть сайтов попросит войти заново.
 4. Когда первый выход снова доступен и здоров 5 минут, монитор возвращает людей.
 
-Не защищено: MTProto. telemt работает только на первом выходе.
+MTProto защищён так же, когда выполнен перевод из раздела «MTProto через relay».
+До перевода telemt работает только на первом выходе, через два отдельных туннеля.
 
 ## Что проверяет монитор
 
@@ -175,6 +176,160 @@ Xray работают, в `/traffic` появился сервер `exit2`.
   `./relay-rerender.sh --allow-remove`, перезапустить relay и монитор.
 - Отключить доставку конфига: очистить `EXIT2_IP` и перезапустить vpnbot.
 - Плечи на RuVDS: `systemctl disable --now sing-box-bh-x2 backhaul-fssh-x2@vless`.
+
+## MTProto через relay
+
+Устройство и причины: `docs/superpowers/specs/2026-12-23-mtproto-second-exit-design.md`.
+
+Коротко. Порты 29443 и 29445 на RuVDS принимает relay (класс `mtproto`). Свой
+selector `sel-mtproto` ведёт по тем же плечам на `127.0.0.1:9443` (telemt) и
+`127.0.0.1:19443` (telemt-alt) выбранного выхода. nginx, nft и ссылки людей не
+меняются. vpnbot кладёт конфиги обоих telemt на каждый удалённый выход
+(`service/exittelemt.go`): только loopback, без API, перезапуск только при
+изменившемся конфиге, повтор отставшему выходу раз в минуту.
+
+### Поля `backhaul.json`
+
+```json
+"ports": [
+  { "tag": "in-mt-main", "class": "mtproto", "listen_port": 29443, "target_host": "127.0.0.1", "target_port": 9443 },
+  { "tag": "in-mt-alt",  "class": "mtproto", "listen_port": 29445, "target_host": "127.0.0.1", "target_port": 19443 }
+],
+"tiers": [
+  { "name": "x2-reality", "rank": 5, "socks_port": { "vless": 11084, "mtproto": 11094 } },
+  { "name": "x2-ssh",     "rank": 6, "socks_port": { "vless": 11085, "mtproto": 11095 } }
+],
+"probe": { "backend_targets": { "mtproto": ["127.0.0.1:9443", "127.0.0.1:19443"] } }
+```
+
+- `target_host` — адрес цели порта. Пусто — `backend_host`, как у портов VPN.
+- Когда у класса есть порты, `socks_port` этого класса нужен каждому включённому плечу.
+- `backend_targets` — что проба класса открывает через плечо вместо `backend_ports`.
+  Хватает одной открытой цели.
+
+### Порядок
+
+Каждый шаг на сервере — отдельное «да» владельца. Шаги 4 и 7 делаются ночью.
+Шаги 1–6 работающий MTProto не трогают.
+
+**1. Код в `main`.** Деплой перезапускает vpnbot. telemt на основном выходе не перезапускается.
+
+**2. Второй выход: telemt.** Порядок с шагом 1 любой: без telemt на выходе vpnbot
+пишет в журнал ошибку доставки раз в минуту и сам доставит конфиг, когда telemt появится.
+
+```bash
+# с основного выхода; суммы на обоих серверах должны совпасть
+scp /bin/telemt root@<адрес выхода>:/bin/telemt
+sha256sum /bin/telemt
+# на втором выходе
+echo 'TELEMT_PORTS="9443 19443"' >> /etc/backhaul-exit/params.env
+./install.sh /etc/backhaul-exit/params.env
+```
+
+Скрипт меняет правило Reality-плеча и перезапускает его: делать, пока монитор
+не держит людей на втором выходе. Проверка через минуту после доставки:
+`systemctl is-active telemt telemt-alt`; `ss -ltn` показывает 9443 и 19443 только на `127.0.0.1`.
+
+**3. RuVDS: адрес второго выхода в nginx.** В `/etc/nginx/stream-sni.conf`, блок
+`geo $from_hetzner`, добавить строку `<адрес выхода>/32 1;`. Затем
+`nginx -t && systemctl reload nginx`. Без этого маскировка telemt-alt со второго
+выхода пойдёт на `cdn.moskva.live`, то есть на RuVDS, и вернётся в relay по кругу.
+
+**4. Основной выход: порты telemt для плеч (ручная правка).** Сначала копии трёх файлов.
+
+- `/etc/sing-box-bh/reality.json` и `/etc/sing-box-bhws/config.json`: в правиле с
+  `"ip_cidr": ["127.0.0.1/32"]` список портов `[2070]` заменить на `[2070, 9443, 19443]`.
+  Проверить `sing-box check -c <файл>`.
+- `/etc/ssh/sshd_config.d/60-backhaul.conf`: в `PermitOpen` дописать
+  `127.0.0.1:9443 127.0.0.1:19443`. Проверить `sshd -t`, затем `systemctl reload ssh`.
+- `systemctl restart sing-box-bh-reality sing-box-bhws`. Это обрывает VPN на основном плече на секунду.
+
+Основной выход из репозитория не собирается. Повторный запуск
+`deploy/hetzner/backhaul/install.sh` соберёт `PermitOpen` из `params.env` и сотрёт
+дописанное руками: порты входов, вход Xray и telemt.
+
+**5. RuVDS: адаптеры класса `mtproto`.**
+
+```bash
+cat >> /etc/backhaul/exit-x2.env <<'EOF'
+REALITY_SOCKS_PORT_MTPROTO=11094
+SSH_SOCKS_PORT_MTPROTO=11095
+EOF
+./add-exit-leg.sh /etc/backhaul/exit-x2.env
+systemctl restart backhaul-fssh@mtproto    # старая сессия ssh держит старый PermitOpen
+```
+
+Скрипт перезапускает адаптер Reality-плеча второго выхода и откажет, если
+монитор сейчас держит на нём людей.
+
+**6. Проверка до перевода.** На RuVDS, через SOCKS класса `mtproto` каждого плеча:
+
+```bash
+for p in 11090 11092 11094 11095; do
+  for t in "lk.rt.ru 9443" "cdn.moskva.live 19443"; do set -- $t
+    curl -s -o /dev/null -w "socks $p $1: verify=%{ssl_verify_result} tls=%{time_appconnect}\n" \
+      --socks5 127.0.0.1:$p --resolve "$1:$2:127.0.0.1" --max-time 10 "https://$1:$2/"
+  done
+done
+```
+
+- `lk.rt.ru` через все четыре плеча отдаёт сертификат `*.rt.ru` (`verify=0`).
+- `cdn.moskva.live` даёт тот же результат, что старый путь:
+  `curl … --resolve cdn.moskva.live:29445:127.0.0.1 https://cdn.moskva.live:29445/` без `--socks5`.
+- Время: 10 рукопожатий старым путём (`--resolve lk.rt.ru:29443:127.0.0.1`, без
+  `--socks5`) и 10 новым (SOCKS 11090). Медиана `tls` нового пути хуже больше чем
+  на 50 мс — перевод не делать, искать причину.
+
+**7. Перевод.** Порядок жёсткий: сначала остановить туннели, потом запускать relay.
+Если порт занят, relay не поднимется целиком, вместе с VPN.
+
+```bash
+# на ноутбуке, из main: старый монитор новых полей не знает
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o backhaul-monitor ./cmd/backhaul-monitor
+# на RuVDS
+cp -p /usr/local/bin/backhaul-monitor /usr/local/bin/backhaul-monitor.bak-$(date +%Y%m%d)
+install -m 0755 backhaul-monitor /usr/local/bin/backhaul-monitor
+cp -p /etc/vpnbot/backhaul.json /etc/vpnbot/backhaul.json.bak-$(date +%Y%m%d)-mt
+# правка backhaul.json: поля из начала раздела
+./relay-rerender.sh        # в отличиях только новое: два inbound, sel-mtproto, bh-*-mtproto
+systemctl stop sing-box-tunnel9443 sing-box-tunnel-alt
+systemctl restart sing-box-relay && systemctl restart backhaul-monitor
+systemctl disable sing-box-tunnel9443 sing-box-tunnel-alt
+```
+
+`disable` обязателен: после перезагрузки RuVDS старый туннель занял бы порт
+раньше relay, и relay не поднялся бы.
+
+Проверка: `backhaul-monitor -config /etc/vpnbot/backhaul.json -status` показывает
+класс `mtproto` и четыре здоровых плеча; порты 29443 и 29445 слушает relay; число
+сессий telemt на основном выходе возвращается к прежнему; Telegram через прокси работает.
+
+Откат: вернуть `/etc/vpnbot/backhaul.json` и `/etc/sing-box-relay/config.json` из
+копий, `systemctl restart sing-box-relay && systemctl restart backhaul-monitor`,
+`systemctl enable --now sing-box-tunnel9443 sing-box-tunnel-alt`. Новый бинарник
+монитора со старым `backhaul.json` работает, возвращать его не нужно.
+
+**8. Учебное переключение.**
+
+```bash
+backhaul-monitor -config /etc/vpnbot/backhaul.json -force mtproto=x2-reality
+# переподключить Telegram; на втором выходе у telemt появляются соединения
+backhaul-monitor -config /etc/vpnbot/backhaul.json -force mtproto=primary
+backhaul-monitor -config /etc/vpnbot/backhaul.json -force mtproto=
+```
+
+**9. Через неделю.** Удалить на RuVDS службы и конфиги `sing-box-tunnel9443` и
+`sing-box-tunnel-alt`; на основном выходе остановить `sing-box-tun-htz` и закрыть
+порт 8765. До этого они лежат остановленными как откат.
+
+### Ограничения MTProto
+
+- Пробе хватает одной открытой цели: падение одного из двух telemt она не заметит.
+- Выход, пропустивший доставку, держит старый список людей до повтора.
+- Выключение MTProto в базе не останавливает telemt на выходах: остановить руками.
+- MTProto и VPN идут на один адрес выхода. Бан адреса переключает оба класса,
+  каждый своим решением.
+- Блокировку RuVDS это не лечит.
 
 ## Ограничения
 
