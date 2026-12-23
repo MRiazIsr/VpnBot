@@ -22,6 +22,21 @@
   .row { display: flex; align-items: center; justify-content: space-between; gap: .25rem .5rem; min-height: 50px; }
   .row > :first-child { min-width: 0; overflow-wrap: anywhere; }
   .acts { display: flex; gap: .5rem; flex: none; }
+  .row small { display: block; color: var(--muted); font-size: .9rem; font-weight: 400; margin-top: .15rem; }
+  /* Главные ссылки: название и пояснение сверху, кнопки во всю ширину под ними. */
+  .top { border-bottom: 1px solid var(--line); padding-bottom: .75rem; margin-bottom: .75rem; }
+  .top .row { flex-wrap: wrap; gap: .6rem; font-weight: 600; }
+  .top .acts { flex: 1 0 100%; }
+  .top .acts button { flex: 1 1 0; font-weight: 400; }
+  .top .acts button:last-child { flex: 0 0 3.6rem; }
+  .top .panel { padding-bottom: 0; }
+  .top .panel:not([hidden]) { padding-top: .75rem; }
+  .top .row ~ .row { margin-top: 1rem; }
+  summary { display: flex; align-items: center; justify-content: space-between; min-height: 40px; font-weight: 600; cursor: pointer; list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  summary::after { content: ""; width: .5rem; height: .5rem; margin-right: .3rem; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+  details[open] > summary::after { transform: rotate(-135deg); }
+  summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
   .fact { min-height: 0; padding: .2rem 0; }
   .fact > :last-child { text-align: right; }
   button { font: inherit; font-size: .95rem; min-height: 40px; padding: .35rem .75rem; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer; }
@@ -66,20 +81,18 @@
     <div class="row" style="flex-wrap: wrap"><span>1. Установите Happ</span><span class="acts" id="store"></span></div>
     <div class="row"><span id="step2">2. Добавьте доступ в Happ</span><span class="acts" id="add"></span></div>
     <div class="row"><span>3. Нажмите круглую кнопку в Happ</span></div>
-    <div id="manual" hidden>
-      <p class="muted">Не вышло? Скопируйте ссылку, в Happ нажмите «+» и вставьте её. Или отсканируйте QR со второго экрана.</p>
-    </div>
+    <p class="muted" id="manual" hidden>Не вышло? Скопируйте подписку ниже, в Happ нажмите «+» и вставьте её. Или отсканируйте её QR со второго экрана.</p>
     <p class="muted">Уже подключены через другое приложение? Ничего менять не нужно.</p>
   </section>
 
   <section id="servers" hidden>
     <h2>Серверы</h2>
-    <p class="muted">Если один не работает, возьмите другой. Ссылка подходит и для других приложений.</p>
-  </section>
-
-  <section id="wl" hidden>
-    <h2>Белый список</h2>
-    <p class="muted">Запас на дни, когда мобильный интернет открывает только российские сайты. Работает медленно. Добавьте заранее: при ограничении эта страница не откроется.</p>
+    <div class="top" id="sub" hidden></div>
+    <div class="top" id="wl" hidden></div>
+    <details id="more" hidden>
+      <summary id="more-title"></summary>
+      <p class="muted">Если один не работает, возьмите другой. Ссылка подходит и для других приложений.</p>
+    </details>
   </section>
 
   <!-- Та же страница, открытая в браузере с #add=<токен>: Telegram сам happ:// не открывает -->
@@ -165,11 +178,17 @@ function copyButton(text, onFail) {
 
 // linkRow — строка «название, Скопировать, QR» и скрытая панель под ней.
 // add — адрес этой же страницы для браузера: тогда первой идёт кнопка «Добавить».
-function linkRow(parent, name, link, qr, add) {
+// about — пояснение под названием.
+function linkRow(parent, name, link, qr, add, about) {
   const row = document.createElement('div');
   row.className = 'row';
   const label = document.createElement('span');
   label.textContent = name;
+  if (about) {
+    const small = document.createElement('small');
+    small.textContent = about;
+    label.append(small);
+  }
   const panel = document.createElement('div');
   panel.className = 'panel';
   panel.hidden = true;
@@ -242,19 +261,26 @@ function show(d) {
   pickDevice(thisDevice());
   if (d.add) {
     $('add').append(button('Добавить', () => openLink(location.origin + location.pathname + d.add), 'main'));
-    linkRow($('manual'), 'Все серверы', d.sub, d.sub_qr);
     $('manual').hidden = false;
   } else {
     $('step2').textContent = '2. Скопируйте ссылку сервера ниже, в Happ нажмите «+» и вставьте её';
   }
   $('connect').hidden = false;
 
-  for (const s of servers) linkRow($('servers'), s.name, s.link, s.qr);
-  $('servers').hidden = !servers.length;
-
-  if (d.wl) linkRow($('wl'), 'Happ', d.wl, d.wl_qr, d.wl_add);
-  if (d.calls) linkRow($('wl'), 'Ghostlane, через звонки', d.calls, d.calls_qr);
+  if (d.sub) linkRow($('sub'), 'Подписка', d.sub, d.sub_qr, d.add,
+    'Все серверы одной ссылкой, список обновляется сам. Подходит и для других приложений.');
+  if (d.wl) linkRow($('wl'), 'Белый список, проверка', d.wl, d.wl_qr, d.wl_add,
+    'Запас на дни, когда открываются только российские сайты. Медленно, только для Happ. Добавьте заранее: при ограничении эта страница не откроется.');
+  if (d.calls) linkRow($('wl'), 'Белый список через звонки, проверка', d.calls, d.calls_qr, '',
+    'Такой же запас для приложения Ghostlane.');
+  $('sub').hidden = !d.sub;
   $('wl').hidden = !d.wl && !d.calls;
+
+  for (const s of servers) linkRow($('more'), s.name, s.link, s.qr);
+  $('more-title').textContent = 'Отдельные серверы (' + servers.length + ')';
+  $('more').hidden = !servers.length;
+  $('more').open = !d.sub; // без подписки это единственный способ подключиться
+  $('servers').hidden = !d.sub && !servers.length;
 }
 
 function fail(text, canRetry) {
