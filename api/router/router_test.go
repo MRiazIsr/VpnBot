@@ -9,6 +9,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+
+	"vpnbot/database"
+	"vpnbot/service/probe"
 )
 
 // Раньше при пустом JWT_SECRET роутер молча брал строку из кода. Репозиторий
@@ -68,6 +74,59 @@ func TestSetupRouter_RejectsNonNumericID(t *testing.T) {
 		r.ServeHTTP(w, req)
 		if w.Code != http.StatusBadRequest {
 			t.Errorf("%s %s: got %d, want 400", c.method, c.path, w.Code)
+		}
+	}
+}
+
+// Мини-апп бота живёт под /app/<ключ>/, диспетчер приложения — под /app/v1/…
+// Ни один не должен перехватывать адреса другого.
+func TestSetupRouter_AppAndMiniAppDoNotCollide(t *testing.T) {
+	const secret = "0123456789abcdef0123456789abcdef"
+	t.Setenv("JWT_SECRET", secret)
+	t.Setenv("APP_HOSTS", "https://www.site.test")
+	t.Setenv("MINIAPP_HOST", "www.site.test")
+
+	db, err := gorm.Open(sqlite.Open("file:router_app?mode=memory&cache=shared"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&database.User{}); err != nil {
+		t.Fatal(err)
+	}
+	user := database.User{UUID: "uuid-1", Username: "user_1", Status: "active", SubscriptionToken: "tok-1"}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	old := database.DB
+	database.DB = db
+	t.Cleanup(func() {
+		database.DB = old
+		if sqlDB, err := db.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	SetupRouter(r, []byte(secret))
+	do := func(method, path, body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
+		return w
+	}
+
+	// Диспетчер отвечает сам: мини-апп на «ключ» v1 ответил бы 404.
+	if w := do(http.MethodPost, "/app/v1/login", "{oops"); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "bad_request") {
+		t.Errorf("POST /app/v1/login: %d %q, ждали 400 bad_request от диспетчера", w.Code, w.Body.String())
+	}
+	// Мини-апп по ключу человека открывается как раньше.
+	if w := do(http.MethodGet, "/app/"+probe.Key([]byte(secret), user.ID)+"/", ""); w.Code != http.StatusOK || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") {
+		t.Errorf("мини-апп: %d %q", w.Code, w.Header().Get("Content-Type"))
+	}
+	// Адреса мини-аппа с «ключом» v1 не существуют.
+	for _, c := range [][2]string{{http.MethodGet, "/app/v1/"}, {http.MethodPost, "/app/v1/data"}} {
+		if w := do(c[0], c[1], "{}"); w.Code != http.StatusNotFound {
+			t.Errorf("%s %s: %d, ждали 404", c[0], c[1], w.Code)
 		}
 	}
 }
