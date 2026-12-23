@@ -56,9 +56,9 @@ type Report struct {
 	Results  []ReportResult `json:"results"`
 }
 
-// clean делает из чужой строки одну строку не длиннее max знаков: она попадёт
+// Clean делает из чужой строки одну строку не длиннее max знаков: она попадёт
 // в сообщение бота и в сводку.
-func clean(s string, max int) string {
+func Clean(s string, max int) string {
 	// Невидимые разделители строк и знаки направления письма (U+2028, U+202E…)
 	// дали бы в сообщении бота поддельные строки, поэтому уходят вместе с управляющими.
 	s = strings.Map(func(r rune) rune {
@@ -93,12 +93,12 @@ func (r *Report) Normalize(now time.Time) error {
 	if taken.Before(now.Add(-maxSkewPast)) || taken.After(now.Add(maxSkewFuture)) {
 		r.TakenAt = now.Unix()
 	}
-	r.Operator = clean(r.Operator, 32)
-	r.NetType = clean(r.NetType, 16)
-	r.Profile = clean(r.Profile, 64)
+	r.Operator = Clean(r.Operator, 32)
+	r.NetType = Clean(r.NetType, 16)
+	r.Profile = Clean(r.Profile, 64)
 	for i := range r.Results {
 		res := &r.Results[i]
-		if res.ID == "" || len(res.ID) > maxResultIDLen || res.ID != clean(res.ID, maxResultIDLen) || !validMode(res.Mode) {
+		if res.ID == "" || len(res.ID) > maxResultIDLen || res.ID != Clean(res.ID, maxResultIDLen) || !validMode(res.Mode) {
 			return ErrInvalid
 		}
 		if !validKind(res.Kind) {
@@ -114,7 +114,7 @@ func (r *Report) Normalize(now time.Time) error {
 			// Итог выкачки считает сервер: правило 200 КБ не зависит от страницы.
 			res.OK = res.Bytes >= MinBytes
 		}
-		res.Err = clean(res.Err, 80)
+		res.Err = Clean(res.Err, 80)
 	}
 	return nil
 }

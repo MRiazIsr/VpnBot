@@ -119,6 +119,30 @@ type ProbeResult struct {
 	Err        string    `json:"err"`
 }
 
+// AppDevice — устройство со своим приложением (service/dispatcher). Ключ
+// устройства лежит только хешем; сетевой адрес не хранится.
+type AppDevice struct {
+	ID          uint       `gorm:"primaryKey" json:"id"`
+	UserID      uint       `gorm:"index" json:"user_id"`
+	Fingerprint string     `gorm:"index" json:"-"`       // отпечаток устройства от приложения
+	KeyHash     string     `gorm:"uniqueIndex" json:"-"` // хеш ключа устройства
+	Model       string     `json:"model"`
+	AppVersion  string     `json:"app_version"`
+	CreatedAt   time.Time  `json:"created_at"`
+	LastSeenAt  time.Time  `json:"last_seen_at"`
+	RevokedAt   *time.Time `json:"revoked_at"`
+}
+
+// AppLoginCode — одноразовый код входа в приложение. Сам код не хранится.
+type AppLoginCode struct {
+	ID        uint   `gorm:"primaryKey"`
+	CodeHash  string `gorm:"uniqueIndex"`
+	UserID    uint   `gorm:"index"`
+	ExpiresAt time.Time
+	UsedAt    *time.Time
+	CreatedAt time.Time
+}
+
 // TelemetConfig — настройки MTProto прокси (синглтон, одна запись)
 type TelemetConfig struct {
 	ID        uint           `gorm:"primaryKey" json:"id"`
@@ -319,7 +343,7 @@ func Init(path string) {
 	}
 
 	// Миграция схемы
-	err = DB.AutoMigrate(&User{}, &ConnectionLog{}, &InboundConfig{}, &TelemetConfig{}, &TelemetUser{}, &WireGuardConfig{}, &TrafficDaily{}, &InboundTrafficDaily{}, &ProbeResult{})
+	err = DB.AutoMigrate(&User{}, &ConnectionLog{}, &InboundConfig{}, &TelemetConfig{}, &TelemetUser{}, &WireGuardConfig{}, &TrafficDaily{}, &InboundTrafficDaily{}, &ProbeResult{}, &AppDevice{}, &AppLoginCode{})
 	if err != nil {
 		log.Fatal("Migration failed:", err)
 	}
