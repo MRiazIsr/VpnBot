@@ -46,7 +46,10 @@ func Start(token string, adminID int64) {
 	Bot = b
 
 	registerHandlers(b)
-	go setupCommands(b) // в фоне: медленный ответ Telegram не задерживает приём нажатий
+	go func() { // в фоне: медленный ответ Telegram не задерживает приём нажатий
+		setupCommands(b)
+		syncMenuButtons(b)
+	}()
 
 	b.Start()
 }
@@ -99,6 +102,7 @@ func registerHandlers(b *tele.Bot) {
 			return c.Send("👋 Вы не зарегистрированы в системе.\n\nНажмите «📝 Подать заявку», чтобы запросить доступ.", guestMenu)
 		}
 
+		defer setMenuButton(b, c.Sender().ID) // после ответа: доступ могли поменять из панели
 		if _, err := activeUser(c.Sender().ID); err != nil {
 			return c.Send(err.Error())
 		}
@@ -209,6 +213,7 @@ func registerHandlers(b *tele.Bot) {
 			if _, e := b.Send(&tele.User{ID: targetID}, "🎉 Поздравляем! Ваш доступ одобрен.\n\nТеперь вы можете пользоваться VPN. Нажмите кнопку ниже, чтобы подключиться.", menu); e != nil {
 				log.Printf("bot: approve notify user failed: %v", e)
 			}
+			setMenuButton(b, targetID)
 			if _, e := b.Edit(adminMsg, fmt.Sprintf("✅ Пользователь %s (%s) одобрен.", vlessUsername, tgUsername)); e != nil {
 				log.Printf("bot: approve report failed: %v", e)
 			}
@@ -217,8 +222,7 @@ func registerHandlers(b *tele.Bot) {
 	})
 
 	handleConnect := func(c tele.Context) error {
-		user, err := activeUser(c.Sender().ID)
-		if err != nil {
+		if _, err := activeUser(c.Sender().ID); err != nil {
 			return c.Send(err.Error())
 		}
 
@@ -228,7 +232,7 @@ func registerHandlers(b *tele.Bot) {
 		}
 
 		connectMenu := &tele.ReplyMarkup{}
-		rows := miniAppRow(connectMenu, user)
+		rows := []tele.Row{}
 
 		// Master subscription button
 		btnSub := connectMenu.Data("⭐ Авто-подключение (рекомендуется)", "conn_sub")
