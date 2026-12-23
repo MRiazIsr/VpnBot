@@ -25,8 +25,7 @@ tooling here.
   is healthy and switches with a rollback drill (`scripts/backhaul/`).
 - **Fallbacks** — MTProto proxy via `telemt` with FakeTLS
   (`service/telemt*.go`).
-- **Operations** — health monitoring with Telegram alerts, Hetzner Cloud
-  firewall management, nftables port forwarding, a decoy website for the
+- **Operations** — Hetzner Cloud firewall management, nftables port forwarding, a decoy website for the
   front node, idempotent install scripts under `deploy/`.
 - **Users** — Telegram bot with approval flow and QR codes; REST API and admin
   panel for users, inbounds, stats and network status; base64 subscription
@@ -54,9 +53,9 @@ GORM/SQLite + sing-box config generation`.
 | Path | Contents |
 | --- | --- |
 | `api/` | REST handlers, JWT middleware, routes |
-| `bot/` | Telegram bot and health alarms |
+| `bot/` | Telegram bot |
 | `database/` | GORM models, migrations, first-run seeding |
-| `service/` | sing-box config builder, link generation, WireGuard, firewall, port forwarding, telemt, backhaul, health |
+| `service/` | sing-box config builder, link generation, WireGuard, firewall, port forwarding, telemt, backhaul |
 | `cmd/` | `backhaul-probe` and `backhaul-monitor` binaries |
 | `deploy/` | Install scripts for the exit node, the front node, an IL node and a Yandex Cloud CDN leg; nftables/nfqws rules; decoy site |
 | `docs/` | Design specs and implementation plans for each iteration (DPI hardening, MTProxy variants, multipath slipstream client, AnyTLS relay), plus runbooks |

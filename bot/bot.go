@@ -46,7 +46,7 @@ func Start(token string, adminID int64) {
 	Bot = b
 
 	registerHandlers(b)
-	go runHealthAlarm(b)
+	go setupCommands(b) // в фоне: медленный ответ Telegram не задерживает приём нажатий
 
 	b.Start()
 }
@@ -58,10 +58,8 @@ func registerHandlers(b *tele.Bot) {
 	b.Use(middleware.Recover(func(err error) {
 		log.Printf("bot: handler panic: %v\n%s", err, debug.Stack())
 	}), ackCallback, dropRepeats(newPressGuard(repeatWindow, time.Now)))
-	b.Handle(tele.OnCallback, func(tele.Context) error { return nil }) // кнопки, обработчика которых уже нет
 
-	br := &broadcaster{} // одна рассылка за раз: и /broadcast, и рассылка о восстановлении
-	registerHealthHandlers(b, br)
+	br := &broadcaster{} // одна рассылка за раз
 	registerProbeHandlers(b)
 
 	// Медленные перегенерации настроек идут в фоне, а не в обработчике нажатия.
@@ -70,14 +68,14 @@ func registerHandlers(b *tele.Bot) {
 	// --- Menus ---
 
 	// Главное меню
-	menu := &tele.ReplyMarkup{ResizeKeyboard: true}
+	menu := &tele.ReplyMarkup{ResizeKeyboard: true, IsPersistent: true}
 	btnStatus := menu.Text("📊 Статус")
 	btnConnect := menu.Text("🔑 Подключиться")
 	btnHelp := menu.Text("🆘 Помощь")
 	menu.Reply(menu.Row(btnStatus, btnConnect), menu.Row(btnHelp))
 
 	// Гостевое меню
-	guestMenu := &tele.ReplyMarkup{ResizeKeyboard: true}
+	guestMenu := &tele.ReplyMarkup{ResizeKeyboard: true, IsPersistent: true}
 	btnRequest := guestMenu.Text("📝 Подать заявку")
 	btnCheck := guestMenu.Text("🔄 Проверить статус")
 	guestMenu.Reply(guestMenu.Row(btnRequest), guestMenu.Row(btnCheck))
@@ -97,11 +95,11 @@ func registerHandlers(b *tele.Bot) {
 					return c.Send("✅ Ваш профиль администратора успешно привязан!", menu)
 				}
 			}
-			return c.Send("👋 Вы не зарегистрированы в системе.\n\nНажмите **📝 Подать заявку**, чтобы запросить доступ.", guestMenu)
+			return c.Send("👋 Вы не зарегистрированы в системе.\n\nНажмите «📝 Подать заявку», чтобы запросить доступ.", guestMenu)
 		}
 
-		if user.Status == "banned" {
-			return c.Send("⛔ Ваш доступ заблокирован.")
+		if _, err := activeUser(c.Sender().ID); err != nil {
+			return c.Send(err.Error())
 		}
 
 		return c.Send("✅ Выберите действие:", menu)
@@ -109,11 +107,23 @@ func registerHandlers(b *tele.Bot) {
 
 	b.Handle("/start", checkStatus)
 	b.Handle(&btnCheck, checkStatus)
+	b.Handle(tele.OnCallback, checkStatus) // кнопки, обработчика которых уже нет
+	b.Handle(tele.OnText, func(c tele.Context) error {
+		if !c.Message().Private() {
+			return nil
+		}
+		return checkStatus(c)
+	})
 
+	requests := newPressGuard(requestWindow, time.Now)
 	handleRequest := func(c tele.Context) error {
 		var user database.User
 		if database.DB.Where("telegram_id = ?", c.Sender().ID).First(&user).Error == nil {
-			return c.Send("✅ У вас уже есть доступ!", menu)
+			return checkStatus(c)
+		}
+		key := strconv.FormatInt(c.Sender().ID, 10)
+		if !requests.allow(key) {
+			return c.Send("⏳ Заявка уже отправлена. Ожидайте ответа администратора.", guestMenu)
 		}
 
 		// Красивое имя пользователя в уведомлении админу
@@ -136,10 +146,11 @@ func registerHandlers(b *tele.Bot) {
 		_, err := b.Send(&tele.User{ID: targetAdmin}, msg, approveBtn, tele.ModeMarkdown)
 		if err != nil {
 			log.Println("Ошибка отправки админу:", err)
+			requests.forget(key)
 			return c.Send("❌ Ошибка отправки заявки (не настроен админ).")
 		}
 
-		return c.Send("⏳ Заявка отправлена администратору.\nОжидайте уведомления или нажмите **Проверить статус** позже.", guestMenu)
+		return c.Send("⏳ Заявка отправлена администратору.\nОжидайте уведомления или нажмите «🔄 Проверить статус» позже.", guestMenu)
 	}
 
 	b.Handle("/request", handleRequest)
@@ -177,7 +188,10 @@ func registerHandlers(b *tele.Bot) {
 			SubscriptionToken: database.GenerateToken(),
 		}
 
-		database.DB.Create(&newUser)
+		if err := saveApproved(&newUser); err != nil {
+			log.Printf("bot: approve save failed: %v", err)
+			return c.Edit(fmt.Sprintf("❌ Не удалось добавить пользователя %s: %v", vlessUsername, err))
+		}
 
 		adminMsg := c.Message()
 		if err := c.Edit(fmt.Sprintf("⏳ Пользователь %s (%s) добавлен, применяю настройки…", vlessUsername, tgUsername)); err != nil {
@@ -191,7 +205,7 @@ func registerHandlers(b *tele.Bot) {
 				}
 				return
 			}
-			if _, e := b.Send(&tele.User{ID: targetID}, "🎉 **Поздравляем! Ваш доступ одобрен.**\n\nТеперь вы можете пользоваться VPN. Нажмите кнопку ниже, чтобы подключиться.", menu); e != nil {
+			if _, e := b.Send(&tele.User{ID: targetID}, "🎉 Поздравляем! Ваш доступ одобрен.\n\nТеперь вы можете пользоваться VPN. Нажмите кнопку ниже, чтобы подключиться.", menu); e != nil {
 				log.Printf("bot: approve notify user failed: %v", e)
 			}
 			if _, e := b.Edit(adminMsg, fmt.Sprintf("✅ Пользователь %s (%s) одобрен.", vlessUsername, tgUsername)); e != nil {
@@ -201,10 +215,9 @@ func registerHandlers(b *tele.Bot) {
 		return nil
 	})
 
-	b.Handle(&btnConnect, func(c tele.Context) error {
-		var user database.User
-		if err := database.DB.Where("telegram_id = ?", c.Sender().ID).First(&user).Error; err != nil {
-			return c.Send("❌ Пользователь не найден.")
+	handleConnect := func(c tele.Context) error {
+		if _, err := activeUser(c.Sender().ID); err != nil {
+			return c.Send(err.Error())
 		}
 
 		inbounds := connectableInbounds()
@@ -240,27 +253,29 @@ func registerHandlers(b *tele.Bot) {
 
 		connectMenu.Inline(rows...)
 
-		text := "🔑 **Подключение к VPN**\n\n" +
-			"⭐ **Авто-подключение** — одна ссылка на все серверы.\n" +
+		text := "🔑 *Подключение к VPN*\n\n" +
+			"⭐ *Авто-подключение* — одна ссылка на все серверы.\n" +
 			"Приложение само выберет лучший и переключится, если один перестанет работать. " +
 			"Также настройки обновляются автоматически — не нужно ничего менять вручную.\n\n" +
 			"Ниже — отдельные серверы, если хотите выбрать конкретный."
 		return c.Send(text, connectMenu, tele.ModeMarkdown)
-	})
+	}
+	b.Handle("/connect", handleConnect)
+	b.Handle(&btnConnect, handleConnect)
 
 	b.Handle(&tele.Btn{Unique: "conn_sub"}, func(c tele.Context) error {
-		var user database.User
-		if err := database.DB.Where("telegram_id = ?", c.Sender().ID).First(&user).Error; err != nil {
-			return c.Send("❌ Пользователь не найден.")
+		user, err := activeUser(c.Sender().ID)
+		if err != nil {
+			return c.Send(err.Error())
 		}
 		subURL := buildSubURL(user.SubscriptionToken)
 		return c.Send(fmt.Sprintf("`%s`", subURL), tele.ModeMarkdown)
 	})
 
 	b.Handle(&tele.Btn{Unique: "conn_sub_qr"}, func(c tele.Context) error {
-		var user database.User
-		if err := database.DB.Where("telegram_id = ?", c.Sender().ID).First(&user).Error; err != nil {
-			return c.Send("❌ Пользователь не найден.")
+		user, err := activeUser(c.Sender().ID)
+		if err != nil {
+			return c.Send(err.Error())
 		}
 		subURL := buildSubURL(user.SubscriptionToken)
 
@@ -269,7 +284,7 @@ func registerHandlers(b *tele.Bot) {
 			return c.Send("❌ Ошибка генерации QR кода.")
 		}
 
-		photo := &tele.Photo{File: tele.FromReader(bytes.NewReader(qr)), Caption: "Авто-подключение — сканируйте в Hiddify"}
+		photo := &tele.Photo{File: tele.FromReader(bytes.NewReader(qr)), Caption: "Авто-подключение — в Happ нажмите «+» и отсканируйте этот код"}
 		return c.Send(photo)
 	})
 
@@ -361,7 +376,7 @@ func registerHandlers(b *tele.Bot) {
 			return c.Send(err.Error())
 		}
 		sendQR := func(send func(what interface{}, opts ...interface{}) error) error {
-			qr, qrErr := qrcode.Encode(links.FakeTLS, qrcode.Medium, 256)
+			qr, qrErr := qrcode.Encode(links.primary(), qrcode.Medium, 256)
 			if qrErr != nil {
 				return send("❌ Ошибка генерации QR кода.")
 			}
@@ -392,23 +407,31 @@ func registerHandlers(b *tele.Bot) {
 		return nil
 	})
 
-	b.Handle(&tele.Btn{Unique: "conn_file"}, func(c tele.Context) error {
-		return c.Send("📂 **Файл конфигурации**\n\nРекомендуется использовать **Ссылку** (кнопка выше) или QR-код.\nСсылка позволяет автоматически обновлять настройки при изменениях на сервере, а файл — нет.\n\nПросто скопируйте ссылку и вставьте её в приложение.", tele.ModeMarkdown)
-	})
-
-	b.Handle(&btnStatus, func(c tele.Context) error {
-		msg, rm := getStatusMsg(c.Sender().ID)
+	handleStatus := func(c tele.Context) error {
+		user, err := activeUser(c.Sender().ID)
+		if err != nil {
+			return c.Send(err.Error())
+		}
+		msg, rm := getStatusMsg(user)
 		return c.Send(msg, tele.ModeMarkdown, rm)
-	})
+	}
+	b.Handle("/status", handleStatus)
+	b.Handle(&btnStatus, handleStatus)
 
 	b.Handle(&tele.Btn{Unique: "status_refresh"}, func(c tele.Context) error {
-		msg, rm := getStatusMsg(c.Sender().ID)
+		user, err := activeUser(c.Sender().ID)
+		if err != nil {
+			return c.Send(err.Error())
+		}
+		msg, rm := getStatusMsg(user)
 		return c.Edit(msg, tele.ModeMarkdown, rm)
 	})
 
-	b.Handle(&btnHelp, func(c tele.Context) error {
+	handleHelp := func(c tele.Context) error {
 		return c.Send(helpText, tele.ModeMarkdown)
-	})
+	}
+	b.Handle("/help", handleHelp)
+	b.Handle(&btnHelp, handleHelp)
 
 	// /traffic — учёт трафика (только админ):
 	//   /traffic            — топ пользователей за текущий месяц
@@ -464,13 +487,13 @@ func getInboundAndUser(c tele.Context) (database.InboundConfig, database.User, e
 	}
 
 	var ib database.InboundConfig
-	if err := database.DB.First(&ib, id).Error; err != nil {
-		return database.InboundConfig{}, database.User{}, fmt.Errorf("❌ Подключение не найдено.")
+	if err := database.DB.Where("enabled = ? AND hidden = ?", true, false).First(&ib, id).Error; err != nil {
+		return database.InboundConfig{}, database.User{}, fmt.Errorf("❌ Этот сервер отключён. Нажмите «🔑 Подключиться» и выберите другой.")
 	}
 
-	var user database.User
-	if err := database.DB.Where("telegram_id = ?", c.Sender().ID).First(&user).Error; err != nil {
-		return database.InboundConfig{}, database.User{}, fmt.Errorf("❌ Пользователь не найден.")
+	user, err := activeUser(c.Sender().ID)
+	if err != nil {
+		return database.InboundConfig{}, database.User{}, err
 	}
 
 	return ib, user, nil
@@ -504,7 +527,10 @@ func qrCaption(ib database.InboundConfig) string {
 	if ib.Protocol == "mask" || ib.Protocol == "xdns" {
 		return fmt.Sprintf("%s — откройте в Happ (или v2rayNG / Streisand; Hiddify не подойдёт)", ib.DisplayName)
 	}
-	return fmt.Sprintf("%s — сканируйте в Hiddify", ib.DisplayName)
+	if ib.Protocol == "shadowtls" { // Happ его не умеет
+		return fmt.Sprintf("%s — сканируйте в Hiddify", ib.DisplayName)
+	}
+	return fmt.Sprintf("%s — в Happ нажмите «+» и отсканируйте этот код", ib.DisplayName)
 }
 
 // sendXDNSConfig отправляет xdns-инбаунд полным JSON-конфигом Xray файлом.
@@ -525,9 +551,8 @@ func sendXDNSConfig(c tele.Context, ib database.InboundConfig, user database.Use
 	return c.Send(doc)
 }
 
-func getStatusMsg(tgID int64) (string, *tele.ReplyMarkup) {
-	// 1. Получаем данные текущего пользователя
-	user := getUser(tgID)
+func getStatusMsg(user database.User) (string, *tele.ReplyMarkup) {
+	// 1. Трафик и лимит
 	used := formatBytes(user.TrafficUsed)
 	limit := formatBytes(user.TrafficLimit)
 	month := service.UserMonthTraffic(user.ID, service.CurrentMonth())
@@ -543,13 +568,14 @@ func getStatusMsg(tgID int64) (string, *tele.ReplyMarkup) {
 
 	// 3. Формируем сообщение
 	msg := fmt.Sprintf(
-		"📊 **Статус сервера**\n"+
-			"👥 Активных пользователей: **%d**\n\n"+
-			"👤 **Ваш профиль:** `%s`\n"+
-			"📅 За месяц: **%s**\n"+
-			"📉 Всего: **%s**\n"+
-			"📈 Лимит: **%s**",
-		totalUsers, user.Username, formatBytes(month.Up+month.Down), used, limitStr,
+		"📊 *Статус сервера*\n"+
+			"👥 Активных пользователей: *%d*\n\n"+
+			"👤 *Ваш профиль:* `%s`\n"+
+			"📅 За месяц: *%s*\n"+
+			"📉 Всего: *%s*\n"+
+			"📈 Лимит: *%s*\n\n"+
+			"Обновлено в %s (МСК)", // без времени Telegram отклоняет правку, в которой ничего не изменилось
+		totalUsers, user.Username, formatBytes(month.Up+month.Down), used, limitStr, time.Now().In(probeMSK).Format("15:04:05"),
 	)
 
 	rm := &tele.ReplyMarkup{}
@@ -557,12 +583,6 @@ func getStatusMsg(tgID int64) (string, *tele.ReplyMarkup) {
 	rm.Inline(rm.Row(btnRefresh))
 
 	return msg, rm
-}
-
-func getUser(tgID int64) database.User {
-	var user database.User
-	database.DB.Where("telegram_id = ?", tgID).First(&user)
-	return user
 }
 
 func parseInt(s string) int64 {
@@ -602,14 +622,21 @@ type telemetLinks struct {
 	Classic string // <secret> — голый MTProto, пусто если режим выключен
 }
 
+// primary — ссылка, которую показываем первой и кодируем в QR.
+func (l telemetLinks) primary() string {
+	if l.OwnCert != "" {
+		return l.OwnCert
+	}
+	return l.FakeTLS
+}
+
 // telemetLinksText собирает текст со ссылками tg://proxy для сообщения.
 func telemetLinksText(links telemetLinks) string {
 	// Порядок не косметический: первой идёт та, что реально проходит у
 	// мобильных операторов. Прежняя основная остаётся ниже — у части
 	// пользователей она работает, и ломать им ничего не нужно.
-	primary, rest := links.FakeTLS, []string{}
+	primary, rest := links.primary(), []string{}
 	if links.OwnCert != "" {
-		primary = links.OwnCert
 		rest = append(rest, links.FakeTLS)
 	}
 	rest = append(rest, links.Secure, links.Classic)
@@ -636,14 +663,9 @@ func telemetLinksText(links telemetLinks) string {
 func telemetLinksFor(telegramID int64) (links telemetLinks, created bool, err error) {
 	var out telemetLinks
 
-	var user database.User
-	if err := database.DB.Where("telegram_id = ?", telegramID).First(&user).Error; err != nil {
-		return out, false, fmt.Errorf("❌ Пользователь не найден.")
-	}
-	// Кнопка живёт и в старых сообщениях: без проверки заблокированный
-	// получал рабочую ссылку, а секрет создавался заново.
-	if user.Status != "active" {
-		return out, false, fmt.Errorf("⛔ Ваш доступ отключён.")
+	user, err := activeUser(telegramID)
+	if err != nil {
+		return out, false, err
 	}
 
 	var cfg database.TelemetConfig

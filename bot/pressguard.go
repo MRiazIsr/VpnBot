@@ -9,6 +9,9 @@ import (
 // считается случайным дублем и игнорируется.
 const repeatWindow = 3 * time.Second
 
+// requestWindow — как часто один человек может присылать админу заявку.
+const requestWindow = time.Hour
+
 // pressGuard помнит, когда кнопка была принята в последний раз.
 type pressGuard struct {
 	mu     sync.Mutex
@@ -37,4 +40,11 @@ func (g *pressGuard) allow(key string) bool {
 	}
 	g.seen[key] = t
 	return true
+}
+
+// forget снимает отметку: принятое действие не удалось, повтор разрешён сразу.
+func (g *pressGuard) forget(key string) {
+	g.mu.Lock()
+	delete(g.seen, key)
+	g.mu.Unlock()
 }

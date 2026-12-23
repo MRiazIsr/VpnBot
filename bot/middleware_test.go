@@ -46,17 +46,6 @@ func TestRepeatedPress_AnsweredButHandledOnce(t *testing.T) {
 	}
 }
 
-func TestStaleButton_StillAnswered(t *testing.T) {
-	newTestDB(t)
-	f := newFakeAPI(t)
-	b := newTestBot(t, f)
-	registerHandlers(b)
-	b.ProcessUpdate(callbackUpdate(42, "button_removed_long_ago|5"))
-	if m := f.methods(); len(m) != 1 || m[0] != "answerCallbackQuery" {
-		t.Fatalf("вызовы: %v", m)
-	}
-}
-
 func TestUpdateWithoutSender_DoesNotCrash(t *testing.T) {
 	logs := captureLog(t)
 	newTestDB(t)

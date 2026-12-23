@@ -74,17 +74,17 @@ func UpdateUserLimit() gin.HandlerFunc {
 		}
 
 		user.TrafficLimit = input.Limit
-
-		if user.Status == "expired" {
-			if user.TrafficLimit == 0 || user.TrafficUsed < user.TrafficLimit {
-				user.Status = "active"
-				service.GenerateAndReload()
-				service.SyncTelemetUsers()
-				service.GenerateAndReloadTelemet()
-			}
+		revived := user.Status == "expired" && (user.TrafficLimit == 0 || user.TrafficUsed < user.TrafficLimit)
+		if revived {
+			user.Status = "active"
 		}
-
+		// Сначала база: генераторы конфигов читают активных пользователей из неё.
 		database.DB.Save(&user)
+		if revived {
+			service.GenerateAndReload()
+			service.SyncTelemetUsers()
+			service.GenerateAndReloadTelemet()
+		}
 		c.JSON(200, user)
 	}
 }
