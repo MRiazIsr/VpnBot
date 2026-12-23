@@ -547,7 +547,8 @@ func sendXDNSConfig(c tele.Context, ib database.InboundConfig, user database.Use
 		File:     tele.FromReader(strings.NewReader(cfg)),
 		FileName: fmt.Sprintf("xdns-%s.json", user.Username),
 		Caption: "XDNS — импортируйте этот файл в Happ как конфиг (добавить из файла/буфера), " +
-			"не как ссылку-подписку. Резолверы уже внутри. Нужно ядро Xray 26.10 или новее.",
+			"не как ссылку-подписку. Резолверы уже внутри. " +
+			"Если Happ файл не принимает — обновите Happ до последней версии (нужно ядро Xray 26.10 или новее).",
 	}
 	return c.Send(doc)
 }
