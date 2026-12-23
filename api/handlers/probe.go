@@ -96,6 +96,7 @@ func probeReport(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad report"})
 		return
 	}
+	report.Source = "page" // источник знает сервер, а не тот, кто прислал отчёт
 	saved, err := probe.Save(database.DB, c.MustGet("probeUserID").(uint), report, time.Now())
 	switch {
 	case errors.Is(err, probe.ErrInvalid):

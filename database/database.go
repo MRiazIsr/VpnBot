@@ -98,7 +98,7 @@ type ConnectionLog struct {
 	Reason    string    `json:"reason"`
 }
 
-// ProbeResult — один замер одной цели со страницы-зонда (service/probe).
+// ProbeResult — один замер одной цели со страницы-зонда или из приложения (service/probe).
 // Прогон — все строки с одним RunID. Адрес клиента не хранится: оператора
 // называет сам человек.
 type ProbeResult struct {
@@ -117,6 +117,9 @@ type ProbeResult struct {
 	Bytes      int64     `json:"bytes"`
 	Ms         int64     `json:"ms"`
 	Err        string    `json:"err"`
+	Source     string    `json:"source"`      // "page" или "app"; у старых строк пусто — это страница
+	AppVersion string    `json:"app_version"` // версия приложения
+	Trigger    string    `json:"trigger"`     // повод замера у приложения
 }
 
 // AppDevice — устройство со своим приложением (service/dispatcher). Ключ

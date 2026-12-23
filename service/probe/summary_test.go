@@ -203,3 +203,25 @@ func TestLoad_SinceAndOrder(t *testing.T) {
 		}
 	}
 }
+
+// Прогон приложения идёт мимо туннеля и несёт цели вида path: в сводке это
+// обычный прямой прогон, а каждый путь — отдельная строка.
+func TestSummarize_AppRunIsDirectRunWithPathTargets(t *testing.T) {
+	rows := run("r1", "МТС", "", testNow,
+		target("ru:ya.ru", KindRU, ModeReach, true, 0),
+		target("world:github.com", KindWorld, ModeReach, true, 0),
+		target("path:DE-MSK-TCP", KindPath, ModeBytes, true, 262144),
+		target("path:MSK-XHTTP", KindPath, ModeBytes, false, 0))
+
+	got := Summarize(rows)
+	if len(got) != 1 || got[0].Runs != 1 || got[0].VPNRuns != 0 || got[0].LastVerdict != VerdictOpen {
+		t.Fatalf("сводка: %+v", got)
+	}
+	alive, ok := stat(got[0], "path:DE-MSK-TCP")
+	if !ok || alive.OK != 1 || !alive.LastOK || alive.LastBytes != 262144 {
+		t.Errorf("живой путь: %+v, найден %v", alive, ok)
+	}
+	if dead, ok := stat(got[0], "path:MSK-XHTTP"); !ok || dead.Fail != 1 || dead.LastOK {
+		t.Errorf("мёртвый путь: %+v, найден %v", dead, ok)
+	}
+}
