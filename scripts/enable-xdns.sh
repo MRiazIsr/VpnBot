@@ -23,8 +23,9 @@ set -euo pipefail
 TARGET="${1:?нужна ssh-цель Hetzner, например root@host}"
 KEY="${2:-}"
 # Только DoH Яндекса: Xray недоступный адрес не обходит, а канал нужен там, где
-# UDP закрыт (замер 23.12.2026 — docs/xdns-runbook.md, «Резолверы»).
-RESOLVERS="${3:-https://common.dot.dns.yandex.net/dns-query}"
+# UDP закрыт (замер 23.12.2026 — docs/xdns-runbook.md, «Резолверы»). DoH задан
+# адресом, имя после "#" — только для TLS: клиенту не нужен DNS до старта туннеля.
+RESOLVERS="${3:-https://77.88.8.8/dns-query#common.dot.dns.yandex.net}"
 
 ssh ${KEY:+-i "$KEY"} -o ConnectTimeout=10 "$TARGET" XDNS_RESOLVERS="$RESOLVERS" python3 - <<'PY'
 import json, os, sqlite3, sys, time, urllib.request, urllib.error
