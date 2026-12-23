@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -147,9 +146,14 @@ func Probe(ctx context.Context, cfg ProbeConfig, tier Tier, cls ServiceClass) Pr
 		return res
 	}
 
-	// --- sing-box выхода ---
-	if len(cfg.BackendPorts) > 0 {
-		if reason := probeBackend(ctx, socksAddr, cfg); reason != "" {
+	// --- сервис выхода: sing-box, а у своего класса — свои цели ---
+	targets, err := cfg.backendTargets(cls)
+	if err != nil {
+		res.Phase, res.Reason = "backend", err.Error()
+		return res
+	}
+	if len(targets) > 0 {
+		if reason := probeBackend(ctx, socksAddr, targets); reason != "" {
 			res.Phase, res.Reason = "backend", reason
 			return res
 		}
@@ -169,21 +173,16 @@ func Probe(ctx context.Context, cfg ProbeConfig, tier Tier, cls ServiceClass) Pr
 	return res
 }
 
-// probeBackend проверяет, что sing-box выхода принимает соединения: через то
-// же плечо открывает TCP на адрес пробника и порты из BackendPorts. Пусто в
-// ответе — открыт хотя бы один порт.
-func probeBackend(ctx context.Context, socksAddr string, cfg ProbeConfig) string {
-	u, err := url.Parse(cfg.BaseURL)
-	if err != nil {
-		return err.Error()
-	}
-	// Свой короткий срок на порт: молчащий порт не должен съесть всю проверку.
-	const perPort = 3 * time.Second
-	d := &socks5Dialer{proxyAddr: socksAddr, timeout: perPort}
+// probeBackend проверяет, что сервис выхода принимает соединения: через то же
+// плечо открывает TCP на цели. Пусто в ответе — открыта хотя бы одна.
+func probeBackend(ctx context.Context, socksAddr string, targets []string) string {
+	// Свой короткий срок на цель: молчащий порт не должен съесть всю проверку.
+	const perTarget = 3 * time.Second
+	d := &socks5Dialer{proxyAddr: socksAddr, timeout: perTarget}
 	var lastErr error
-	for _, port := range cfg.BackendPorts {
-		pctx, cancel := context.WithTimeout(ctx, perPort)
-		conn, err := d.DialContext(pctx, "tcp", net.JoinHostPort(u.Hostname(), strconv.Itoa(port)))
+	for _, target := range targets {
+		pctx, cancel := context.WithTimeout(ctx, perTarget)
+		conn, err := d.DialContext(pctx, "tcp", target)
 		cancel()
 		if err == nil {
 			conn.Close()
@@ -191,7 +190,7 @@ func probeBackend(ctx context.Context, socksAddr string, cfg ProbeConfig) string
 		}
 		lastErr = err
 	}
-	return fmt.Sprintf("ни один порт выхода %v не открыт: %v", cfg.BackendPorts, lastErr)
+	return fmt.Sprintf("ни одна цель выхода %v не открыта: %v", targets, lastErr)
 }
 
 // probeRemoteDNS проверяет, что адаптер умеет резолвить имя на своей стороне:

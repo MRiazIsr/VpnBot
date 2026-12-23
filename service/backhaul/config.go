@@ -25,8 +25,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -123,6 +125,30 @@ type ProbeConfig struct {
 	// если открыт хотя бы один: пробник отвечает и при упавшем sing-box, а
 	// выключенный в базе вход закрывает только свой порт. Пусто — не проверяем.
 	BackendPorts []int `json:"backend_ports,omitempty"`
+	// BackendTargets — цели "адрес:порт" для класса, у которого свой сервис на
+	// выходе (telemt для mtproto). Заменяют BackendPorts для этого класса:
+	// иначе плечо с упавшим telemt считалось бы здоровым по портам sing-box.
+	BackendTargets map[ServiceClass][]string `json:"backend_targets,omitempty"`
+}
+
+// backendTargets — что проба класса cls открывает через плечо: свои цели
+// класса, а без них — BackendPorts на адресе пробника.
+func (p ProbeConfig) backendTargets(cls ServiceClass) ([]string, error) {
+	if t := p.BackendTargets[cls]; len(t) > 0 {
+		return t, nil
+	}
+	if len(p.BackendPorts) == 0 {
+		return nil, nil
+	}
+	u, err := url.Parse(p.BaseURL)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(p.BackendPorts))
+	for _, port := range p.BackendPorts {
+		out = append(out, net.JoinHostPort(u.Hostname(), strconv.Itoa(port)))
+	}
+	return out, nil
 }
 
 // MonitorConfig — гистерезис и hold-down, чтобы исключить постоянные переключения.
@@ -359,6 +385,18 @@ func (c *Config) Validate() error {
 	for _, port := range c.Probe.BackendPorts {
 		if port <= 0 || port > 65535 {
 			return fmt.Errorf("probe.backend_ports: некорректный порт %d", port)
+		}
+	}
+	for cls, targets := range c.Probe.BackendTargets {
+		if cls != ClassVLESS && cls != ClassMTProto {
+			return fmt.Errorf("probe.backend_targets: неизвестный класс %q", cls)
+		}
+		for _, target := range targets {
+			host, portStr, err := net.SplitHostPort(target)
+			port, _ := strconv.Atoi(portStr)
+			if err != nil || net.ParseIP(host) == nil || port <= 0 || port > 65535 {
+				return fmt.Errorf("probe.backend_targets[%s]: %q — нужен вид IP:порт", cls, target)
+			}
 		}
 	}
 	return nil
