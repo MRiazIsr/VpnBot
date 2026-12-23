@@ -57,11 +57,15 @@ func TestBuildConfig_ActiveUser(t *testing.T) {
 	user := database.User{Status: "active", ExpiryDate: &expiry, TrafficUsed: 1000, TrafficLimit: 5000}
 	pc := probe.Config{Host: "www.site.test", TunnelURL: "https://api.site.test:8443"}
 	links := []string{"vless://a", "vless://b"}
+	calls := []string{"olcrtc://b", "olcrtc://a"}
 
-	cfg := BuildConfig(user, 2, links, pc, testTargets, testSettings)
+	cfg := BuildConfig(user, 2, links, calls, pc, testTargets, testSettings)
 
 	if !reflect.DeepEqual(cfg.Links, links) {
 		t.Errorf("ссылки: %v", cfg.Links)
+	}
+	if !reflect.DeepEqual(cfg.Calls, calls) {
+		t.Errorf("комнаты звонков: %v", cfg.Calls)
 	}
 	if cfg.Account != (Account{Status: "active", ExpiresAt: &expiry, TrafficUsed: 1000, TrafficLimit: 5000, Devices: 2}) {
 		t.Errorf("учётная запись: %+v", cfg.Account)
@@ -112,29 +116,29 @@ func TestBuildConfig_ActiveUser(t *testing.T) {
 
 func TestBuildConfig_InactiveUserHasNoLinks(t *testing.T) {
 	user := database.User{Status: "banned"}
-	cfg := BuildConfig(user, 1, []string{"vless://a"}, probe.Config{Host: "www.site.test"}, testTargets, testSettings)
+	cfg := BuildConfig(user, 1, []string{"vless://a"}, []string{"olcrtc://a"}, probe.Config{Host: "www.site.test"}, testTargets, testSettings)
 	if cfg.Links == nil || len(cfg.Links) != 0 || cfg.Account.Status != "banned" {
 		t.Fatalf("ссылки %v, статус %q", cfg.Links, cfg.Account.Status)
 	}
 	raw, _ := json.Marshal(cfg)
-	if !strings.Contains(string(raw), `"links":[]`) || !strings.Contains(string(raw), `"expires_at":null`) {
-		t.Errorf("в JSON ждали \"links\":[] и \"expires_at\":null: %s", raw)
+	if !strings.Contains(string(raw), `"links":[]`) || !strings.Contains(string(raw), `"calls":[]`) || !strings.Contains(string(raw), `"expires_at":null`) {
+		t.Errorf("в JSON ждали \"links\":[], \"calls\":[] и \"expires_at\":null: %s", raw)
 	}
 }
 
 func TestBuildConfig_ProbeOff(t *testing.T) {
-	cfg := BuildConfig(database.User{Status: "active"}, 1, nil, probe.Config{}, testTargets, testSettings)
+	cfg := BuildConfig(database.User{Status: "active"}, 1, nil, nil, probe.Config{}, testTargets, testSettings)
 	if cfg.Probe.Targets == nil || len(cfg.Probe.Targets) != 0 || cfg.Probe.PathURL != "" {
 		t.Fatalf("зонд выключен, а проба выдана: %+v", cfg.Probe)
 	}
 	raw, _ := json.Marshal(cfg)
-	if !strings.Contains(string(raw), `"targets":[]`) || !strings.Contains(string(raw), `"path_url":""`) || !strings.Contains(string(raw), `"links":[]`) {
-		t.Errorf("в JSON ждали пустые targets, path_url и links: %s", raw)
+	if !strings.Contains(string(raw), `"targets":[]`) || !strings.Contains(string(raw), `"path_url":""`) || !strings.Contains(string(raw), `"links":[]`) || !strings.Contains(string(raw), `"calls":[]`) {
+		t.Errorf("в JSON ждали пустые targets, path_url, links и calls: %s", raw)
 	}
 }
 
 func TestBuildConfig_PathURLFallsBackToSite(t *testing.T) {
-	cfg := BuildConfig(database.User{Status: "active"}, 1, nil, probe.Config{Host: "www.site.test"}, testTargets[1:], testSettings)
+	cfg := BuildConfig(database.User{Status: "active"}, 1, nil, nil, probe.Config{Host: "www.site.test"}, testTargets[1:], testSettings)
 	if cfg.Probe.PathURL != "https://www.site.test/check/blob.bin" {
 		t.Errorf("path_url = %q, ждали файл выкачки на сайте", cfg.Probe.PathURL)
 	}
