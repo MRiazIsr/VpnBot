@@ -85,6 +85,17 @@ func GetSubscription() gin.HandlerFunc {
 		// /sub/<токен>?wl=1 — отдельная ссылка «белый список»: массив JSON-конфигов
 		// Xray (такую подписку понимает Happ). Тот же путь, поэтому nginx сайта и
 		// вырезание токена из журналов работают без правок.
+		// ?wl=calls — та же ссылка для приложений olcRTC: комнаты сервисов звонков.
+		// Happ такой канал не умеет, поэтому формат другой, а путь прежний.
+		if c.Query("wl") == "calls" {
+			body := service.CallsSubscription()
+			if body == nil {
+				c.String(404, "Not found")
+				return
+			}
+			c.Data(200, "text/plain; charset=utf-8", body)
+			return
+		}
 		if c.Query("wl") != "" {
 			c.Header("Profile-Update-Interval", "6")
 			c.Header("Profile-Title", "base64:"+base64.StdEncoding.EncodeToString([]byte("Белый список")))

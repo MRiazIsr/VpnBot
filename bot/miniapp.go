@@ -52,6 +52,12 @@ type miniAppData struct {
 	SubQR   []byte          `json:"sub_qr"`
 	Add     string          `json:"add"` // адрес этой же страницы для браузера: там она открывает Happ
 	Servers []miniAppServer `json:"servers"`
+	// Запас под белые списки; пусто — канала нет. WL понимает Happ, Calls — приложения olcRTC.
+	WL      string `json:"wl"`
+	WLQR    []byte `json:"wl_qr"`
+	WLAdd   string `json:"wl_add"`
+	Calls   string `json:"calls"`
+	CallsQR []byte `json:"calls_qr"`
 }
 
 // miniAppURL — личный адрес страницы; пусто, если мини-апп выключен. Ключ тот же,
@@ -156,6 +162,18 @@ func collectMiniApp(user database.User) miniAppData {
 		d.Sub = buildSubURL(user.SubscriptionToken)
 		d.SubQR, _ = qrcode.Encode(d.Sub, qrcode.Medium, 256)
 		d.Add = "#add=" + user.SubscriptionToken
+		// Та же подписка с ?wl=…: api/handlers/subscription.go. Скрытый вход xdns считается.
+		var xdns int64
+		database.DB.Model(&database.InboundConfig{}).Where("enabled = ? AND protocol = ?", true, "xdns").Count(&xdns)
+		if xdns > 0 {
+			d.WL = d.Sub + "?wl=1"
+			d.WLQR, _ = qrcode.Encode(d.WL, qrcode.Medium, 256)
+			d.WLAdd = d.Add + "&wl=1"
+		}
+		if service.CallsSubscription() != nil {
+			d.Calls = d.Sub + "?wl=calls"
+			d.CallsQR, _ = qrcode.Encode(d.Calls, qrcode.Medium, 256)
+		}
 	}
 	for _, ib := range connectableInbounds() {
 		addr := linkServerAddr(ib)

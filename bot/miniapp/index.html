@@ -77,6 +77,11 @@
     <p class="muted">Если один не работает, возьмите другой. Ссылка подходит и для других приложений.</p>
   </section>
 
+  <section id="wl" hidden>
+    <h2>Белый список</h2>
+    <p class="muted">Запас на дни, когда мобильный интернет открывает только российские сайты. Работает медленно. Добавьте заранее: при ограничении эта страница не откроется.</p>
+  </section>
+
   <!-- Та же страница, открытая в браузере с #add=<токен>: Telegram сам happ:// не открывает -->
   <section id="happ" hidden>
     <h1>Добавить доступ в Happ</h1>
@@ -159,7 +164,8 @@ function copyButton(text, onFail) {
 }
 
 // linkRow — строка «название, Скопировать, QR» и скрытая панель под ней.
-function linkRow(parent, name, link, qr) {
+// add — адрес этой же страницы для браузера: тогда первой идёт кнопка «Добавить».
+function linkRow(parent, name, link, qr, add) {
   const row = document.createElement('div');
   row.className = 'row';
   const label = document.createElement('span');
@@ -174,6 +180,10 @@ function linkRow(parent, name, link, qr) {
   area.setAttribute('aria-label', 'Ссылка: ' + name);
   const acts = document.createElement('span');
   acts.className = 'acts';
+  if (add) {
+    row.style.flexWrap = 'wrap'; // три кнопки рядом с названием на телефоне не помещаются
+    acts.append(button('Добавить', () => openLink(location.origin + location.pathname + add), 'main'));
+  }
   acts.append(copyButton(link, () => { panel.hidden = false; area.select(); }));
   if (qr) {
     const img = document.createElement('img');
@@ -241,6 +251,10 @@ function show(d) {
 
   for (const s of servers) linkRow($('servers'), s.name, s.link, s.qr);
   $('servers').hidden = !servers.length;
+
+  if (d.wl) linkRow($('wl'), 'Happ', d.wl, d.wl_qr, d.wl_add);
+  if (d.calls) linkRow($('wl'), 'Ghostlane, через звонки', d.calls, d.calls_qr);
+  $('wl').hidden = !d.wl && !d.calls;
 }
 
 function fail(text, canRetry) {
@@ -269,11 +283,12 @@ function showHapp(token) {
   if (!SUB_BASE || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(token)) {
     return fail('Ссылка не подошла. Откройте страницу снова из бота.', false);
   }
-  const open = () => { location.href = 'happ://add/' + SUB_BASE + token; };
+  const sub = SUB_BASE + token + (hash.get('wl') === '1' ? '?wl=1' : ''); // ссылка «белый список»
+  const open = () => { location.href = 'happ://add/' + sub; };
   $('wait').hidden = true;
   $('happ').hidden = false;
   $('open').addEventListener('click', open);
-  linkRow($('happ'), 'Ссылка', SUB_BASE + token, '');
+  linkRow($('happ'), 'Ссылка', sub, '');
   open();
 }
 

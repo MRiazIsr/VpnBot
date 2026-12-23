@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -163,6 +165,41 @@ func TestMiniApp_DataForActiveUser(t *testing.T) {
 	}
 	if cc := w.Header().Get("Cache-Control"); cc != "no-store" {
 		t.Errorf("личные ссылки кэшируются: %q", cc)
+	}
+}
+
+// Запас под белые списки: ссылка для Happ есть, пока включён вход xdns (скрытый
+// тоже), ссылка звонков — пока на сервере лежит файл комнат.
+func TestMiniApp_Whitelist(t *testing.T) {
+	r, user := newMiniApp(t, "active")
+	old := service.CallsSubPath
+	t.Cleanup(func() { service.CallsSubPath = old })
+	service.CallsSubPath = filepath.Join(t.TempDir(), "calls-sub.txt")
+	get := func() miniAppData {
+		return miniJSON(t, miniRequest(r, "POST", miniPath(user)+"data", initDataFor(testToken, 11, time.Now())))
+	}
+	if d := get(); d.WL != "" || d.WLAdd != "" || d.Calls != "" {
+		t.Errorf("каналов нет, а ссылки выданы: %+v", d)
+	}
+
+	ib := database.InboundConfig{Tag: "x", ListenPort: 53, Protocol: "xdns", Enabled: true, Hidden: true}
+	if err := database.DB.Create(&ib).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(service.CallsSubPath, []byte("olcrtc://mtslink?vp8channel@room#00$x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := get()
+	if d.WL != "https://www.site.test/subscription/tok-probe?wl=1" || d.WLAdd != "#add=tok-probe&wl=1" || len(d.WLQR) == 0 {
+		t.Errorf("белый список для Happ: %q, страница %q", d.WL, d.WLAdd)
+	}
+	if d.Calls != "https://www.site.test/subscription/tok-probe?wl=calls" || len(d.CallsQR) == 0 {
+		t.Errorf("звонки: %q", d.Calls)
+	}
+
+	t.Setenv("SUBSCRIPTION_HOST", "")
+	if d := get(); d.WL != "" || d.Calls != "" {
+		t.Errorf("подписка из России не открывается, а ссылки выданы: %+v", d)
 	}
 }
 
