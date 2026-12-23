@@ -37,6 +37,19 @@
   summary::after { content: ""; width: .5rem; height: .5rem; margin-right: .3rem; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); }
   details[open] > summary::after { transform: rotate(-135deg); }
   summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+  .danger { color: #d1383d; }
+  .post { font: inherit; }
+  .bar { display: flex; flex-wrap: wrap; gap: .5rem; margin: .6rem 0; }
+  .bar > * { flex: 1 1 auto; }
+  .thumb { flex: 0 0 auto; width: 56px; height: 56px; padding: 0; overflow: hidden; }
+  .thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  #admin > details { border-top: 1px solid var(--line); }
+  #admin > details > summary { min-height: 50px; }
+  #find { width: 100%; min-height: 40px; font: inherit; color: var(--fg); background: var(--page); border: 1px solid var(--line); border-radius: 10px; padding: .35rem .75rem; margin-bottom: .25rem; }
+  .person { border-top: 1px solid var(--line); }
+  .person summary { min-height: 56px; gap: .5rem; font-weight: 400; }
+  .person summary > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .person small { display: block; color: var(--muted); }
   .fact { min-height: 0; padding: .2rem 0; }
   .fact > :last-child { text-align: right; }
   button { font: inherit; font-size: .95rem; min-height: 40px; padding: .35rem .75rem; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer; }
@@ -92,6 +105,25 @@
     <details id="more" hidden>
       <summary id="more-title"></summary>
       <p class="muted">Если один не работает, возьмите другой. Ссылка подходит и для других приложений.</p>
+    </details>
+  </section>
+
+  <section id="admin" hidden>
+    <h2>Админка</h2>
+    <details>
+      <summary>Рассылка</summary>
+      <div class="bar" id="templates"></div>
+      <textarea class="post" id="post" rows="5" aria-label="Текст рассылки" placeholder="Текст сообщения"></textarea>
+      <div class="bar" id="photos"></div>
+      <input type="file" id="files" accept="image/*" multiple hidden>
+      <p class="muted" id="post-status" role="status">Сначала посмотрите, как это увидят люди.</p>
+      <div class="bar" id="post-acts"></div>
+    </details>
+    <details id="people">
+      <summary id="people-title">Люди</summary>
+      <input type="search" id="find" aria-label="Поиск по имени" placeholder="Поиск по имени" autocomplete="off">
+      <p class="muted" id="people-status" role="status" hidden></p>
+      <div id="people-list"></div>
     </details>
   </section>
 
@@ -254,6 +286,7 @@ function show(d) {
     $('bar').value = Math.min(d.used, d.limit);
     $('bar').hidden = false;
   }
+  if (d.admin) showAdmin(d.admin);
   if (d.note) return;
 
   const servers = d.servers || [];
@@ -281,6 +314,185 @@ function show(d) {
   $('more').hidden = !servers.length;
   $('more').open = !d.sub; // без подписки это единственный способ подключиться
   $('servers').hidden = !d.sub && !servers.length;
+}
+
+// --- Админка. Права проверяет сервер на каждом действии, здесь только экран. ---
+
+async function adminCall(action, fields = {}, photos = []) {
+  const form = new FormData();
+  form.append('init', hash.get('tgWebAppData'));
+  form.append('action', action);
+  for (const name in fields) form.append(name, fields[name]);
+  for (const p of photos) form.append('photo', p.blob, 'photo.jpg');
+  let r;
+  try { r = await fetch('admin', { method: 'POST', body: form }); } catch { throw new Error('Нет связи. Проверьте интернет и повторите.'); }
+  if (r.status === 401) throw new Error('Страница устарела. Закройте её и откройте снова из бота.');
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || 'Не получилось. Повторите через минуту.');
+  return d;
+}
+
+// busy не даёт нажать кнопку дважды, пока сервер не ответил.
+async function busy(b, work) {
+  b.disabled = true;
+  try { return await work(); } finally { b.disabled = false; }
+}
+
+// confirmButton спрашивает второй раз: первое нажатие только меняет надпись.
+function confirmButton(text, sure, onClick, cls) {
+  let timer = 0;
+  const reset = b => { clearTimeout(timer); timer = 0; b.textContent = text; };
+  return button(text, b => {
+    if (timer) { reset(b); onClick(b); return; }
+    b.textContent = sure;
+    timer = setTimeout(reset, 4000, b);
+  }, cls);
+}
+
+const PHOTO_SIDE = 2000, PHOTO_MAX = 10, UPLOAD_MAX = 7.5 * 2 ** 20;
+
+// shrink ужимает картинку до JPEG: снимок экрана в PNG весит в несколько раз больше.
+async function shrink(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const k = Math.min(1, PHOTO_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(img.naturalWidth * k));
+    c.height = Math.max(1, Math.round(img.naturalHeight * k));
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff'; // прозрачный фон в JPEG стал бы чёрным
+    g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(img, 0, 0, c.width, c.height);
+    const blob = await new Promise(done => c.toBlob(done, 'image/jpeg', .85));
+    if (!blob) throw new Error('empty');
+    return blob;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function showBroadcast(templates) {
+  const say = text => { $('post-status').textContent = text; };
+  let photos = [];
+  // changed: людям уходит только то, что админ уже видел у себя в чате.
+  function changed() {
+    $('post-acts').replaceChildren(show);
+    say('Сначала посмотрите, как это увидят люди.');
+  }
+  function drawPhotos() {
+    $('photos').replaceChildren(...photos.map((p, i) => {
+      const b = button('', () => { URL.revokeObjectURL(p.url); photos.splice(i, 1); drawPhotos(); changed(); }, 'thumb');
+      b.setAttribute('aria-label', 'Убрать картинку ' + (i + 1));
+      const img = document.createElement('img');
+      img.src = p.url;
+      img.alt = '';
+      b.append(img);
+      return b;
+    }), button(photos.length ? 'Ещё картинки' : 'Добавить картинки', () => $('files').click()));
+  }
+  $('files').addEventListener('change', async () => {
+    const files = [...$('files').files];
+    $('files').value = '';
+    changed();
+    let problem = '';
+    for (const f of files) {
+      if (photos.length === PHOTO_MAX) { problem = 'Картинок может быть не больше ' + PHOTO_MAX + '.'; break; }
+      try {
+        const blob = await shrink(f);
+        if (photos.reduce((n, p) => n + p.blob.size, blob.size) > UPLOAD_MAX) { problem = 'Картинки слишком большие вместе. Уберите часть.'; break; }
+        photos.push({ blob, url: URL.createObjectURL(blob) });
+      } catch { problem = 'Не получилось открыть картинку «' + f.name + '».'; }
+    }
+    drawPhotos();
+    if (problem) say(problem);
+  });
+  $('post').addEventListener('input', changed);
+  $('templates').append(...templates.map(t => button(t.name, () => { $('post').value = t.text; changed(); })));
+  const show = button('Показать мне', b => busy(b, async () => {
+    changed();
+    say('Отправляю вам в чат…');
+    const text = $('post').value, shown = photos.slice();
+    try {
+      const d = await adminCall('preview', { text }, shown);
+      if ($('post').value !== text || photos.length !== shown.length || photos.some((p, i) => p !== shown[i])) return changed();
+      $('post-acts').append(confirmButton('Разослать (' + d.recipients + ')', 'Точно разослать?', send(d.draft), 'main'));
+      say('Сообщение у вас в чате. Если всё верно, рассылайте.');
+    } catch (e) { say(e.message); }
+  }));
+  const send = draft => b => busy(b, async () => {
+    try {
+      const d = await adminCall('send', { draft });
+      changed();
+      say('Рассылка идёт, получателей: ' + d.recipients + '. Итог придёт в чат.');
+    } catch (e) { say(e.message); }
+  });
+  changed();
+  drawPhotos();
+}
+
+const STATUS = { active: 'активен', banned: 'доступ закрыт', expired: 'лимит исчерпан' };
+
+function personRow(p, open) {
+  const box = document.createElement('details');
+  box.className = 'person';
+  box.open = open;
+  box.dataset.name = p.name.toLowerCase();
+  const title = document.createElement('summary');
+  const name = document.createElement('span');
+  const state = document.createElement('small');
+  state.textContent = (STATUS[p.status] || p.status) + (p.self ? ', это вы' : '');
+  name.append(p.name, state);
+  const used = document.createElement('span');
+  used.textContent = size(p.used) + (p.limit ? ' из ' + size(p.limit) : ', без лимита');
+  used.className = 'muted';
+  title.append(name, used);
+
+  const note = document.createElement('p');
+  note.className = 'muted';
+  note.setAttribute('role', 'status');
+  note.hidden = true;
+  const act = (action, fields) => b => busy(b, async () => {
+    try {
+      const d = await adminCall(action, { id: p.id, ...fields });
+      box.replaceWith(personRow(d.person, true));
+    } catch (e) { note.textContent = e.message; note.hidden = false; }
+  });
+  const limits = document.createElement('div');
+  limits.className = 'bar';
+  limits.append(button(p.limit ? '+10 ГБ' : 'Ещё 10 ГБ', act('limit', { add: 10 })),
+    button(p.limit ? '+30 ГБ' : 'Ещё 30 ГБ', act('limit', { add: 30 })));
+  if (p.limit) limits.append(button('Без лимита', act('limit', { add: 0 })));
+  const access = document.createElement('div');
+  access.className = 'bar';
+  if (p.status === 'banned') access.append(button('Вернуть доступ', act('status', { status: 'active' }), 'main'));
+  else if (!p.self) access.append(confirmButton('Закрыть доступ', 'Точно закрыть?', act('status', { status: 'banned' }), 'danger'));
+  box.append(title, limits, access, note);
+  return box;
+}
+
+function showAdmin(templates) {
+  showBroadcast(templates);
+  const filter = () => {
+    const q = $('find').value.trim().toLowerCase();
+    for (const row of $('people-list').children) row.hidden = !row.dataset.name.includes(q);
+  };
+  $('find').addEventListener('input', filter);
+  $('people').addEventListener('toggle', async () => {
+    if (!$('people').open) return;
+    const say = text => { $('people-status').textContent = text; $('people-status').hidden = !text; };
+    if (!$('people-list').children.length) say('Загружаю…');
+    try {
+      const d = await adminCall('people');
+      $('people-title').textContent = 'Люди (' + d.people.length + ')';
+      $('people-list').replaceChildren(...d.people.map(p => personRow(p, false)));
+      filter();
+      say('');
+    } catch (e) { say(e.message); }
+  });
+  $('admin').hidden = false;
 }
 
 function fail(text, canRetry) {

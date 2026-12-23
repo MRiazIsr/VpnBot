@@ -55,7 +55,7 @@ func TestSendToAll_PausesAfterEachRecipient(t *testing.T) {
 	f := newFakeAPI(t)
 	b := newTestBot(t, f)
 	var slept []time.Duration
-	sent, failed := sendToAll(b, []int64{1, 2, 3}, "привет", func(d time.Duration) { slept = append(slept, d) })
+	sent, failed := sendToAll(b, []int64{1, 2, 3}, post{text: "привет"}, func(d time.Duration) { slept = append(slept, d) })
 	if sent != 3 || failed != 0 {
 		t.Fatalf("sent=%d failed=%d", sent, failed)
 	}
@@ -78,7 +78,7 @@ func TestSendToAll_RetriesAfterFlood(t *testing.T) {
 		return 200, defaultMessageJSON
 	})
 	var slept []time.Duration
-	sent, failed := sendToAll(b, []int64{1, 2, 3}, "привет", func(d time.Duration) { slept = append(slept, d) })
+	sent, failed := sendToAll(b, []int64{1, 2, 3}, post{text: "привет"}, func(d time.Duration) { slept = append(slept, d) })
 	if sent != 3 || failed != 0 || tries != 2 {
 		t.Fatalf("sent=%d failed=%d tries=%d", sent, failed, tries)
 	}
@@ -99,7 +99,7 @@ func TestSendToAll_GivesUpAfterThreeFloods(t *testing.T) {
 		}
 		return 200, defaultMessageJSON
 	})
-	sent, failed := sendToAll(b, []int64{1, 2, 3}, "привет", func(time.Duration) {})
+	sent, failed := sendToAll(b, []int64{1, 2, 3}, post{text: "привет"}, func(time.Duration) {})
 	if sent != 2 || failed != 1 || tries != broadcastAttempts {
 		t.Fatalf("sent=%d failed=%d tries=%d", sent, failed, tries)
 	}
@@ -115,7 +115,7 @@ func TestSendToAll_BlockedUserDoesNotStopOthers(t *testing.T) {
 		}
 		return 200, defaultMessageJSON
 	})
-	sent, failed := sendToAll(b, []int64{1, 2, 3}, "привет", func(time.Duration) {})
+	sent, failed := sendToAll(b, []int64{1, 2, 3}, post{text: "привет"}, func(time.Duration) {})
 	if sent != 2 || failed != 1 {
 		t.Fatalf("sent=%d failed=%d", sent, failed)
 	}
