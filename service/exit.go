@@ -174,6 +174,7 @@ func pollExits() {
 		database.DB.Where("enabled = ?", true).Order("sort_order").Find(&inbounds)
 		return marshalExitConfig(inbounds, users)
 	})
+	telemtExitSync.retryStale(exits, exitTelemtBundleFromDB)
 	for _, ex := range exits {
 		if err := exitPoller(ex).poll(); err != nil {
 			log.Printf("traffic %s: %v", ex.Name, err)

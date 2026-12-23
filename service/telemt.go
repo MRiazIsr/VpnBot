@@ -446,6 +446,10 @@ func SetupTelemet() error {
 	// диске новый, процесс работает со старым. Так режимы classic/secure провисели
 	// невключёнными, пока это не нашлось руками. Рестартуем только при реальном
 	// изменении, чтобы не рвать сессии на каждом подъёме демона.
+	// Недоступный выход не должен ронять старт vpnbot: ошибка только в журнал.
+	if err := deployExitsTelemt(cfg); err != nil {
+		log.Println("telemt на выходах:", err)
+	}
 	if changed {
 		return ReloadTelemet()
 	}
@@ -465,6 +469,9 @@ func GenerateAndReloadTelemet() {
 			log.Println("Ошибка генерации конфига telemt:", err)
 		} else {
 			ReloadTelemet()
+		}
+		if err := deployExitsTelemt(cfg); err != nil {
+			log.Println("telemt на выходах:", err)
 		}
 	}
 
