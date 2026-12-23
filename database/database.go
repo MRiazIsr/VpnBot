@@ -146,6 +146,16 @@ type AppLoginCode struct {
 	CreatedAt time.Time
 }
 
+// AppLog — журнал приложения, присланный кнопкой «Отправить журнал». У
+// устройства хранятся несколько последних (api/handlers/app.go).
+type AppLog struct {
+	ID         uint      `gorm:"primaryKey" json:"id"`
+	DeviceID   uint      `gorm:"index" json:"device_id"`
+	UserID     uint      `json:"user_id"`
+	ReceivedAt time.Time `json:"received_at"`
+	Body       string    `gorm:"type:text" json:"body"`
+}
+
 // TelemetConfig — настройки MTProto прокси (синглтон, одна запись)
 type TelemetConfig struct {
 	ID        uint           `gorm:"primaryKey" json:"id"`
@@ -346,7 +356,7 @@ func Init(path string) {
 	}
 
 	// Миграция схемы
-	err = DB.AutoMigrate(&User{}, &ConnectionLog{}, &InboundConfig{}, &TelemetConfig{}, &TelemetUser{}, &WireGuardConfig{}, &TrafficDaily{}, &InboundTrafficDaily{}, &ProbeResult{}, &AppDevice{}, &AppLoginCode{})
+	err = DB.AutoMigrate(&User{}, &ConnectionLog{}, &InboundConfig{}, &TelemetConfig{}, &TelemetUser{}, &WireGuardConfig{}, &TrafficDaily{}, &InboundTrafficDaily{}, &ProbeResult{}, &AppDevice{}, &AppLoginCode{}, &AppLog{})
 	if err != nil {
 		log.Fatal("Migration failed:", err)
 	}
