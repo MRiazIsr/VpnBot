@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"log"
 	"os"
@@ -152,6 +153,36 @@ func altVariant(cfg database.TelemetConfig) telemtVariant {
 		Port: port, TLSDomain: cfg.AltTLSDomain, ListenIP: "127.0.0.1",
 		APIEnabled: false, ClassicOK: false, SecureOK: false,
 	}
+}
+
+// exitVariant — тот же инстанс на удалённом выходе. К нему ходят только плечи
+// через loopback, поэтому наружу он не слушает; API vpnbot не читает.
+func exitVariant(v telemtVariant) telemtVariant {
+	v.ListenIP = "127.0.0.1"
+	v.APIEnabled = false
+	return v
+}
+
+// telemtBundle — конфиги telemt одного выхода одним куском: exitSyncer носит []byte.
+type telemtBundle struct {
+	Main []byte `json:"main"`
+	Alt  []byte `json:"alt,omitempty"`
+}
+
+// buildExitTelemtBundle собирает конфиги telemt для удалённого выхода: те же
+// люди и имена FakeTLS, что на основном, иначе ссылка работает через один выход.
+func buildExitTelemtBundle(cfg database.TelemetConfig) ([]byte, error) {
+	var b telemtBundle
+	var err error
+	if b.Main, err = buildTelemtConfigTOMLFor(cfg, exitVariant(mainVariant(cfg))); err != nil {
+		return nil, err
+	}
+	if cfg.AltTLSDomain != "" {
+		if b.Alt, err = buildTelemtConfigTOMLFor(cfg, exitVariant(altVariant(cfg))); err != nil {
+			return nil, err
+		}
+	}
+	return json.Marshal(b)
 }
 
 // BuildTelemetConfigTOML строит TOML-конфиг боевого telemt в виде байтов.
