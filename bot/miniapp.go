@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -73,6 +74,30 @@ func miniAppRow(rm *tele.ReplyMarkup, user database.User) []tele.Row {
 		return nil
 	}
 	return []tele.Row{rm.Row(rm.WebApp("📱 Всё на одном экране", &tele.WebApp{URL: u}))}
+}
+
+// setMenuButton ставит кнопку «Меню» у поля ввода: человеку с доступом она
+// открывает мини-апп, остальным — список команд. Сами команды работают у всех.
+func setMenuButton(b *tele.Bot, tgID int64) {
+	var button interface{} = tele.MenuButtonDefault
+	if user, err := activeUser(tgID); err == nil {
+		if u := miniAppURL(user); u != "" {
+			button = &tele.MenuButton{Type: tele.MenuButtonWebApp, Text: "📱 Открыть", WebApp: &tele.WebApp{URL: u}}
+		}
+	}
+	if err := b.SetMenuButton(&tele.User{ID: tgID}, button); err != nil {
+		log.Printf("bot: menu button for %d failed: %v", tgID, err)
+	}
+}
+
+// syncMenuButtons расставляет кнопки всем, удалённым тоже: Telegram помнит кнопку,
+// поэтому после закрытия доступа и выключения мини-аппа её надо вернуть.
+func syncMenuButtons(b *tele.Bot) {
+	var ids []int64
+	database.DB.Unscoped().Model(&database.User{}).Where("telegram_id <> 0").Distinct().Pluck("telegram_id", &ids)
+	for _, id := range ids {
+		setMenuButton(b, id)
+	}
 }
 
 // RegisterMiniApp вешает маршруты мини-аппа.
