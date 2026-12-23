@@ -15,6 +15,16 @@ func TestPage_Embedded(t *testing.T) {
 			t.Errorf("в странице нет вопроса о VPN: %s", want)
 		}
 	}
+	// Тип сети телефон браузеру обычно не сообщает (iPhone — никогда): первый же
+	// замер из России пришёл с домашнего Wi-Fi под видом оператора. Спрашиваем человека.
+	for _, want := range []string{`id="net-mobile"`, `id="net-wifi"`, `"cellular"`, `"wifi"`, "function ready"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("в странице нет вопроса о сети: %s", want)
+		}
+	}
+	if strings.Contains(page, "navigator.connection") {
+		t.Error("страница определяет тип сети сама: navigator.connection есть не на всех телефонах")
+	}
 	for _, want := range []string{"Проверка связи", "serviceWorker", "localStorage", "no-referrer",
 		`"` + ModeBytes + `"`, `"` + ModeReach + `"`, `"` + ModeKnock + `"`, `"` + ModeImg + `"`,
 		`"` + KindTunnel + `"`, `"` + KindRU + `"`, `"` + KindWorld + `"`} {
