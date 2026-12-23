@@ -27,21 +27,27 @@
 #   dion     встреча с гостевым доступом, https://dion.vc/event/<id>
 #   ktalk    комната пространства, https://<имя>.ktalk.ru/<комната>
 #   vkteams  ссылка входа, https://calls.myteam.mail.ru/join/<hash>
+#   salutejazz  ссылка не нужна: комнату создаёт сам olcRTC анонимным запросом
 #
 # Запуск на RuVDS от root:
-#   ./stand.sh install <ссылка комнаты>   поставить; STAND_PROVIDER=mtslink|dion|ktalk|vkteams
+#   ./stand.sh install <ссылка комнаты>   поставить; STAND_PROVIDER=mtslink|dion|ktalk|vkteams|salutejazz
 #   ./stand.sh check                      второй гость (клиент olcRTC) с этого же сервера: связь и скорость
 #   ./stand.sh link                       ссылка olcrtc:// для приложения (в ней ключ — не пересылать)
 #   ./stand.sh remove                     убрать всё, что поставил install
+#
+# Второй сервис рядом с первым — свой экземпляр: STAND_NAME=sj перед каждой командой
+# (свои /etc/olcrtc-stand-sj, служба olcrtc-stand-sj и порт учёта 9465). Третьему
+# экземпляру порт учёта задавать самому: STAND_STATS_PORT при каждом вызове.
 set -euo pipefail
 
-DIR=/etc/olcrtc-stand
-STATE=/var/lib/olcrtc-stand
-UNIT=olcrtc-stand.service
+NAME="${STAND_NAME:-}"
+DIR=/etc/olcrtc-stand${NAME:+-$NAME}
+STATE=/var/lib/olcrtc-stand${NAME:+-$NAME}
+UNIT=olcrtc-stand${NAME:+-$NAME}.service
 BIN=/usr/local/bin/olcrtc
 RUN_USER=olcrtc
 RELAY_PORT="${STAND_RELAY_PORT:-11070}"
-STATS_PORT="${STAND_STATS_PORT:-9464}"
+STATS_PORT="${STAND_STATS_PORT:-$([[ -n $NAME ]] && echo 9465 || echo 9464)}"
 CHECK_PORT="${STAND_CHECK_PORT:-12091}"
 PROVIDER="${STAND_PROVIDER:-mtslink}"
 
@@ -49,14 +55,15 @@ log() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31m[x]\033[0m %s\n' "$*" >&2; exit 1; }
 
 [[ $EUID -eq 0 ]] || die "нужен root"
+[[ "$NAME" =~ ^[a-z0-9]*$ ]] || die "STAND_NAME: только строчные буквы и цифры"
 
 # Транспорт задаёт сам сервис: МТС Линк, DION и VK Teams несут только видеопоток,
-# Контур Толк — только канал данных (docs/providers.ru.md проекта).
+# Контур Толк и SaluteJazz — только канал данных (docs/providers.ru.md проекта).
 transport_for() {
   case "$1" in
     mtslink|dion|vkteams) echo vp8channel ;;
-    ktalk) echo datachannel ;;
-    *) die "неизвестный сервис: $1 (mtslink, dion, ktalk, vkteams)" ;;
+    ktalk|salutejazz) echo datachannel ;;
+    *) die "неизвестный сервис: $1 (mtslink, dion, ktalk, vkteams, salutejazz)" ;;
   esac
 }
 
@@ -101,9 +108,20 @@ load_params() {
   . "$DIR/params.env"
 }
 
+# gen_room — комната сервиса, который создаёт их через API (умеет только salutejazz).
+# Печатает строку <код>:<пароль>; пусто — сервис отказал.
+gen_room() {
+  local cfg
+  cfg="$(mktemp /run/olcrtc-gen.XXXXXX.yaml)"
+  printf 'mode: gen\nauth:\n  provider: %s\nnet:\n  dns: "%s"\ngen:\n  amount: 1\n' "$PROVIDER" "${STAND_DNS:-77.88.8.8:53}" > "$cfg"
+  chown "$RUN_USER" "$cfg"
+  runuser -u "$RUN_USER" -- env HOME=/tmp "$BIN" "$cfg" 2>/dev/null | grep -E '^[^[:space:]]+:[^[:space:]]+$' | tail -n 1 || true
+  rm -f "$cfg"
+}
+
 install_stand() {
   local room="${1:-}" src
-  [[ -n "$room" ]] || die "нужна ссылка комнаты: $0 install <ссылка>"
+  [[ -n "$room" || "$PROVIDER" == salutejazz ]] || die "нужна ссылка комнаты: $0 install <ссылка>"
   # Ссылка попадает в yaml в кавычках: кавычка, пробел или перевод строки ломают файл.
   [[ "$room" != *[[:space:]\"\\]* ]] || die "в ссылке комнаты пробел, кавычка или обратная черта"
   TRANSPORT="$(transport_for "$PROVIDER")"
@@ -125,6 +143,16 @@ install_stand() {
   # shellcheck disable=SC1091
   [[ -f "$DIR/params.env" ]] && KEY="$(. "$DIR/params.env"; echo "${KEY:-}")"
   [[ -n "$KEY" ]] || KEY="$(openssl rand -hex 32)"
+  # Без ссылки (salutejazz): прежняя комната остаётся — ссылка у людей не меняется;
+  # новой нет — её создаёт сам olcRTC.
+  if [[ -z "$room" ]]; then
+    if [[ -f "$DIR/params.env" ]]; then
+      # shellcheck disable=SC1091
+      room="$(. "$DIR/params.env"; if [[ "${PROVIDER:-}" == salutejazz ]]; then echo "${ROOM:-}"; fi)"
+    fi
+    [[ -n "$room" ]] || room="$(gen_room)"
+    [[ -n "$room" ]] || die "сервис $PROVIDER не создал комнату"
+  fi
   ROOM="$room"
   printf 'PROVIDER=%q\nTRANSPORT=%q\nROOM=%q\nKEY=%q\n' "$PROVIDER" "$TRANSPORT" "$ROOM" "$KEY" > "$DIR/params.env"
   yaml srv > "$DIR/server.yaml"
@@ -139,7 +167,7 @@ Wants=network-online.target
 [Service]
 User=$RUN_USER
 ExecStart=$BIN $DIR/server.yaml
-StateDirectory=olcrtc-stand
+StateDirectory=olcrtc-stand${NAME:+-$NAME}
 WorkingDirectory=$STATE
 Environment=HOME=$STATE
 Restart=on-failure
@@ -221,8 +249,12 @@ remove_stand() {
   systemctl disable --now "$UNIT" 2>/dev/null || true
   rm -f "/etc/systemd/system/$UNIT"
   systemctl daemon-reload
-  rm -rf "$DIR" "$STATE" "$BIN"
-  id "$RUN_USER" &>/dev/null && userdel "$RUN_USER" || true
+  rm -rf "$DIR" "$STATE"
+  # Программа и пользователь общие: уходят с последним экземпляром.
+  if ! compgen -G "/etc/olcrtc-stand*" > /dev/null; then
+    rm -f "$BIN"
+    id "$RUN_USER" &>/dev/null && userdel "$RUN_USER" || true
+  fi
   log "стенд убран"
 }
 
