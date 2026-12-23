@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,11 +23,22 @@ const (
 	appMaxLog        = 256 << 10
 	appLogsKept      = 5  // журналов на устройство
 	appLoginMaxFails = 20 // неудачных входов в минуту на весь сервис
+	appPerHour       = 5  // журналов и кодов на человека, возвратов на отпечаток — в час
 )
 
 // appLoginFails — защита кода от подбора. При 39 битах в коде и 20 попытках
 // в минуту подбор не успевает за срок жизни кода.
 var appLoginFails = dispatcher.NewFailCap(appLoginMaxFails, time.Minute)
+
+// Пределы на запись в базу. Без них один человек с ключом устройства запросами в
+// цикле занимает базу, и учёт трафика (service/traffic.go) теряет свои записи.
+var (
+	appLogCap     = dispatcher.NewKeyCap(appPerHour, time.Hour) // по человеку
+	appCodeCap    = dispatcher.NewKeyCap(appPerHour, time.Hour) // по человеку
+	appRestoreCap = dispatcher.NewKeyCap(appPerHour, time.Hour) // по отпечатку
+)
+
+func appUserKey(id uint) string { return strconv.FormatUint(uint64(id), 10) }
 
 // RegisterApp вешает маршруты диспетчера для своего приложения
 // (service/dispatcher, docs/app-dispatcher-runbook.md). Ключ устройства идёт в
@@ -121,6 +133,12 @@ func appLogin(c *gin.Context) {
 	var key string
 	var err error
 	if strings.TrimSpace(req.Code) == "" {
+		// Неизвестных отпечатков сюда доходит не больше предела неудач в минуту,
+		// поэтому память счётчика ограничена.
+		if !appRestoreCap.Allow(req.DeviceID, now) {
+			appError(c, http.StatusTooManyRequests, "try_later")
+			return
+		}
 		key, err = dispatcher.Restore(database.DB, probe.EnvSecret(), req.DeviceID, meta, now)
 	} else {
 		key, err = dispatcher.Login(database.DB, probe.EnvSecret(), req.Code, req.DeviceID, meta, now)
@@ -145,7 +163,12 @@ func appConfig(c *gin.Context) {
 		return
 	}
 	var inbounds []database.InboundConfig
-	database.DB.Where("enabled = ?", true).Order("sort_order").Find(&inbounds)
+	// Пустой список при сбое базы приложение приняло бы за правду и стёрло бы
+	// рабочие пути: сбой — это 500.
+	if err := database.DB.Where("enabled = ?", true).Order("sort_order").Find(&inbounds).Error; err != nil {
+		appError(c, http.StatusInternalServerError, "internal")
+		return
+	}
 
 	// Ядро приложения — Xray: связку ShadowTLS и hysteria2 из подписки оно не откроет.
 	var vless []database.InboundConfig
@@ -186,7 +209,12 @@ func appReport(c *gin.Context) {
 // appCode выдаёт короткий код для входа с другого устройства.
 func appCode(c *gin.Context) {
 	user := c.MustGet("appUser").(database.User)
-	code, err := dispatcher.IssueCode(database.DB, probe.EnvSecret(), user.ID, dispatcher.CodeTTLDevice, time.Now())
+	now := time.Now()
+	if !appCodeCap.Allow(appUserKey(user.ID), now) {
+		appError(c, http.StatusTooManyRequests, "try_later")
+		return
+	}
+	code, err := dispatcher.IssueCode(database.DB, probe.EnvSecret(), user.ID, dispatcher.CodeTTLDevice, now)
 	if err != nil {
 		appError(c, http.StatusInternalServerError, "internal")
 		return
@@ -215,8 +243,14 @@ func appLog(c *gin.Context) {
 		appError(c, http.StatusBadRequest, "bad_request")
 		return
 	}
+	now := time.Now()
+	// По человеку, а не по устройству: устройств у человека может быть много.
+	if !appLogCap.Allow(appUserKey(dev.UserID), now) {
+		appError(c, http.StatusTooManyRequests, "try_later")
+		return
+	}
 	entry := database.AppLog{
-		DeviceID: dev.ID, UserID: dev.UserID, ReceivedAt: time.Now().UTC(),
+		DeviceID: dev.ID, UserID: dev.UserID, ReceivedAt: now.UTC(),
 		Body: strings.ToValidUTF8(string(raw), "\uFFFD"),
 	}
 	if err := database.DB.Create(&entry).Error; err != nil {

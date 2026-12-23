@@ -12,6 +12,12 @@ import (
 
 var appCodeMessage = regexp.MustCompile(`^Код для входа в приложение: ([A-Z2-9]{4}-[A-Z2-9]{4})\nДействует 7 дней, сработает один раз\.$`)
 
+// resetAppCodeCap — счётчик кодов общий на процесс: каждому тесту — свой.
+func resetAppCodeCap(t *testing.T) {
+	t.Helper()
+	appCodeCap = dispatcher.NewKeyCap(appCodesPerHour, time.Hour)
+}
+
 func appCodes(t *testing.T) []database.AppLoginCode {
 	t.Helper()
 	var codes []database.AppLoginCode
@@ -24,6 +30,7 @@ func appCodes(t *testing.T) []database.AppLoginCode {
 // /app выдаёт человеку с доступом одноразовый код для входа в приложение.
 func TestApp_IssuesCodeToActiveUser(t *testing.T) {
 	newTestDB(t)
+	resetAppCodeCap(t)
 	t.Setenv("APP_HOSTS", "https://www.site.test")
 	t.Setenv("JWT_SECRET", probeBotSecret)
 	user := seedProbeUser(t, 11, "active")
@@ -73,6 +80,7 @@ func TestApp_OffWithoutHosts(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			newTestDB(t)
+			resetAppCodeCap(t)
 			t.Setenv("APP_HOSTS", env[0])
 			t.Setenv("JWT_SECRET", env[1])
 			seedProbeUser(t, 11, "active")
@@ -105,6 +113,7 @@ func TestApp_InactiveUserGetsNoCode(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			newTestDB(t)
+			resetAppCodeCap(t)
 			t.Setenv("APP_HOSTS", "https://www.site.test")
 			t.Setenv("JWT_SECRET", probeBotSecret)
 			seedProbeUser(t, 11, c.status)
@@ -122,5 +131,36 @@ func TestApp_InactiveUserGetsNoCode(t *testing.T) {
 				t.Errorf("кодов в базе %d, ждали 0", len(codes))
 			}
 		})
+	}
+}
+
+// Каждый код — запись в базу: человек не может просить их без счёта.
+func TestApp_CodeRateLimit(t *testing.T) {
+	newTestDB(t)
+	resetAppCodeCap(t)
+	t.Setenv("APP_HOSTS", "https://www.site.test")
+	t.Setenv("JWT_SECRET", probeBotSecret)
+	seedProbeUser(t, 11, "active")
+	f := newFakeAPI(t)
+	b := newTestBot(t, f)
+	registerHandlers(b)
+
+	for i := 0; i <= appCodesPerHour; i++ {
+		b.ProcessUpdate(textUpdate(11, "/app"))
+	}
+	got := f.texts(11)
+	if len(got) != appCodesPerHour+1 {
+		t.Fatalf("ответов %d, ждали %d", len(got), appCodesPerHour+1)
+	}
+	for i, text := range got[:appCodesPerHour] {
+		if !appCodeMessage.MatchString(text) {
+			t.Errorf("ответ %d: %q", i+1, text)
+		}
+	}
+	if last := got[appCodesPerHour]; !strings.Contains(last, "Слишком много") || strings.Contains(last, "Код для входа") {
+		t.Errorf("ответ сверх предела: %q", last)
+	}
+	if codes := appCodes(t); len(codes) != appCodesPerHour {
+		t.Errorf("кодов в базе %d, ждали %d", len(codes), appCodesPerHour)
 	}
 }

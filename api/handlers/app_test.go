@@ -40,7 +40,11 @@ func newAppEnv(t *testing.T) (*gin.Engine, database.User) {
 	}
 	database.DB.Create(&database.InboundConfig{Tag: "DE-TCP", DisplayName: "DE-TCP", Protocol: "vless", ListenPort: 2051,
 		SNI: "site.test", TLSType: "reality", RealityPublicKey: "pub", Enabled: true, SortOrder: 1})
-	appLoginFails = dispatcher.NewFailCap(appLoginMaxFails, time.Minute) // счётчик общий на процесс
+	// Счётчики общие на процесс: каждому тесту — свои.
+	appLoginFails = dispatcher.NewFailCap(appLoginMaxFails, time.Minute)
+	appLogCap = dispatcher.NewKeyCap(appPerHour, time.Hour)
+	appCodeCap = dispatcher.NewKeyCap(appPerHour, time.Hour)
+	appRestoreCap = dispatcher.NewKeyCap(appPerHour, time.Hour)
 	RegisterApp(r)
 	return r, user
 }
@@ -394,6 +398,9 @@ func TestApp_LogKeepsLastFive(t *testing.T) {
 		t.Fatalf("журнал: %d %s", w.Code, w.Body.String())
 	}
 	for i := 1; i <= 7; i++ {
+		if i%appPerHour == 0 {
+			appLogCap = dispatcher.NewKeyCap(appPerHour, time.Hour) // как будто прошёл час: предел в час — отдельный тест
+		}
 		if w := appDo(r, "POST", "/app/v1/log", keyA, fmt.Sprintf("журнал %d", i)); w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != "{}" {
 			t.Fatalf("журнал %d: %d %s", i, w.Code, w.Body.String())
 		}
@@ -411,6 +418,7 @@ func TestApp_LogKeepsLastFive(t *testing.T) {
 		t.Errorf("всего журналов %d, ждали 6: чужой журнал не должен пропасть", total)
 	}
 
+	appLogCap = dispatcher.NewKeyCap(appPerHour, time.Hour)
 	for name, body := range map[string]string{"пустой": "", "из пробелов": " \n\t ", "300 КБ": strings.Repeat("ж", 150<<10)} {
 		w := appDo(r, "POST", "/app/v1/log", keyA, body)
 		if w.Code != http.StatusBadRequest || appJSONBody(t, w)["error"] != "bad_request" {
@@ -420,5 +428,101 @@ func TestApp_LogKeepsLastFive(t *testing.T) {
 	database.DB.Model(&database.AppLog{}).Count(&total)
 	if total != 6 {
 		t.Errorf("негодные журналы изменили таблицу: строк %d", total)
+	}
+}
+
+// Адреса, которые пишут в базу, держат предел в час: частая запись мешает
+// учёту трафика (он пишет в ту же базу и свою запись не повторяет).
+func TestApp_LogRateLimit(t *testing.T) {
+	r, user := newAppEnv(t)
+	keyA, keyB := appSignIn(t, r, user.ID, appDevA), appSignIn(t, r, user.ID, appDevB)
+	database.DB.Model(&user).Update("status", "banned") // журнал принимается и от заблокированного
+
+	// Предел считается на человека, а не на устройство.
+	for i := 1; i <= appPerHour; i++ {
+		key := keyA
+		if i%2 == 0 {
+			key = keyB
+		}
+		if w := appDo(r, "POST", "/app/v1/log", key, fmt.Sprintf("журнал %d", i)); w.Code != http.StatusOK {
+			t.Fatalf("журнал %d: %d %s", i, w.Code, w.Body.String())
+		}
+	}
+	appErrorIs(t, appDo(r, "POST", "/app/v1/log", keyA, "лишний"), http.StatusTooManyRequests, "try_later")
+	appErrorIs(t, appDo(r, "POST", "/app/v1/log", keyB, "лишний"), http.StatusTooManyRequests, "try_later")
+	var total int64
+	database.DB.Model(&database.AppLog{}).Count(&total)
+	if total != appPerHour {
+		t.Errorf("журналов в базе %d, ждали %d", total, appPerHour)
+	}
+	// Негодный журнал в предел не идёт.
+	appLogCap = dispatcher.NewKeyCap(appPerHour, time.Hour)
+	for i := 0; i < appPerHour+2; i++ {
+		appErrorIs(t, appDo(r, "POST", "/app/v1/log", keyA, ""), http.StatusBadRequest, "bad_request")
+	}
+	if w := appDo(r, "POST", "/app/v1/log", keyA, "годный"); w.Code != http.StatusOK {
+		t.Errorf("годный журнал после негодных: %d", w.Code)
+	}
+}
+
+func TestApp_CodeRateLimit(t *testing.T) {
+	r, user := newAppEnv(t)
+	key := appSignIn(t, r, user.ID, appDevA)
+	for i := 1; i <= appPerHour; i++ {
+		if w := appDo(r, "POST", "/app/v1/code", key, ""); w.Code != http.StatusOK {
+			t.Fatalf("код %d: %d %s", i, w.Code, w.Body.String())
+		}
+	}
+	appErrorIs(t, appDo(r, "POST", "/app/v1/code", key, ""), http.StatusTooManyRequests, "try_later")
+	var live int64
+	database.DB.Model(&database.AppLoginCode{}).Where("used_at IS NULL").Count(&live)
+	if live != appPerHour {
+		t.Errorf("живых кодов %d, ждали %d", live, appPerHour)
+	}
+}
+
+// Возврат по отпечатку пишет в базу без кода и без ключа: ему тоже нужен предел.
+func TestApp_RestoreRateLimit(t *testing.T) {
+	r, user := newAppEnv(t)
+	key := appSignIn(t, r, user.ID, appDevA)
+	body := `{"device_id":"` + appDevA + `"}`
+	for i := 1; i <= appPerHour; i++ {
+		w := appDo(r, "POST", "/app/v1/login", "", body)
+		if key, _ = appJSONBody(t, w)["device_key"].(string); w.Code != http.StatusOK || key == "" {
+			t.Fatalf("возврат %d: %d %s", i, w.Code, w.Body.String())
+		}
+	}
+	appErrorIs(t, appDo(r, "POST", "/app/v1/login", "", body), http.StatusTooManyRequests, "try_later")
+	// Отказ ключ не меняет: последний выданный работает.
+	if w := appDo(r, "GET", "/app/v1/config", key, ""); w.Code != http.StatusOK {
+		t.Errorf("последний ключ после отказа: %d", w.Code)
+	}
+	// Отказ по этому пределу — не попытка подбора, и вход по коду он не закрывает.
+	if appLoginFails.Blocked(time.Now()) {
+		t.Error("предел возврата закрыл вход всем")
+	}
+	appSignIn(t, r, user.ID, appDevA)
+}
+
+// Сбой базы — это 500. Пустой список ссылок с кодом 200 приложение приняло бы
+// за правду и стёрло рабочие пути, а 401 — за выход из учётной записи.
+func TestApp_DBFailureIs500(t *testing.T) {
+	r, user := newAppEnv(t)
+	key := appSignIn(t, r, user.ID, appDevA)
+
+	if err := database.DB.Migrator().DropTable(&database.InboundConfig{}); err != nil {
+		t.Fatal(err)
+	}
+	w := appDo(r, "GET", "/app/v1/config", key, "")
+	appErrorIs(t, w, http.StatusInternalServerError, "internal")
+	if strings.Contains(w.Body.String(), "links") {
+		t.Errorf("при сбое базы выдан список ссылок: %s", w.Body.String())
+	}
+
+	if err := database.DB.Migrator().DropTable(&database.AppDevice{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range appPaths[1:] {
+		appErrorIs(t, appDo(r, p[0], p[1], key, "{}"), http.StatusInternalServerError, "internal")
 	}
 }

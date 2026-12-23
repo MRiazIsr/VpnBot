@@ -30,6 +30,9 @@ func TestNewCode_SkipsBiasedBytes(t *testing.T) {
 func TestNormalizeCode(t *testing.T) {
 	for in, want := range map[string]string{
 		"K7QM2XRD": "K7QM2XRD", "k7qm-2xrd": "K7QM2XRD", " K7QM 2XRD ": "K7QM2XRD",
+		// Код вставлен из сообщения вместе с невидимым: перевод строки, табуляция,
+		// неразрывный пробел, тире вместо дефиса.
+		"K7QM-2XRD\n": "K7QM2XRD", "\tK7QM2XRD\r\n": "K7QM2XRD", "K7QM\u00a02XRD": "K7QM2XRD", "K7QM–2XRD": "K7QM2XRD", "K7QM—2XRD": "K7QM2XRD",
 		"К7QM2XRD": "", // кириллическая К
 		"K7QM2XR":  "", "K7QM2XRDD": "", "K7QM2XR0": "", "K7QM2XRI": "", "": "",
 	} {

@@ -2,6 +2,7 @@ package bot
 
 import (
 	"log"
+	"strconv"
 	"time"
 
 	"vpnbot/database"
@@ -10,6 +11,12 @@ import (
 
 	tele "gopkg.in/telebot.v3"
 )
+
+// appCodesPerHour — сколько кодов в час бот выдаёт одному человеку: каждый код —
+// запись в базу.
+const appCodesPerHour = 5
+
+var appCodeCap = dispatcher.NewKeyCap(appCodesPerHour, time.Hour)
 
 // registerAppHandlers — команда своего приложения (service/dispatcher):
 //
@@ -27,7 +34,11 @@ func registerAppHandlers(b *tele.Bot) {
 		if err != nil {
 			return c.Send(err.Error())
 		}
-		code, err := dispatcher.IssueCode(database.DB, secret, user.ID, dispatcher.CodeTTLBot, time.Now())
+		now := time.Now()
+		if !appCodeCap.Allow(strconv.FormatUint(uint64(user.ID), 10), now) {
+			return c.Send("Слишком много кодов за час. Возьмите код из прошлых сообщений или попробуйте позже.")
+		}
+		code, err := dispatcher.IssueCode(database.DB, secret, user.ID, dispatcher.CodeTTLBot, now)
 		if err != nil {
 			log.Printf("bot: app code failed: %v", err)
 			return c.Send("Не получилось выдать код. Попробуйте ещё раз.")

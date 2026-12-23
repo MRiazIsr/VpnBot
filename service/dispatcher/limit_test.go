@@ -29,3 +29,28 @@ func TestFailCap(t *testing.T) {
 		t.Fatal("одна неудача в новой минуте закрыла вход")
 	}
 }
+
+func TestKeyCap(t *testing.T) {
+	c := NewKeyCap(3, time.Hour)
+	for i := 0; i < 3; i++ {
+		if !c.Allow("a", t0.Add(time.Duration(i)*time.Minute)) {
+			t.Fatalf("событие %d в пределе, а отказано", i+1)
+		}
+	}
+	if c.Allow("a", t0.Add(10*time.Minute)) || c.Allow("a", t0.Add(59*time.Minute)) {
+		t.Fatal("четвёртое событие за час прошло")
+	}
+	// Предел у каждого ключа свой.
+	if !c.Allow("b", t0.Add(10*time.Minute)) {
+		t.Fatal("предел одного ключа задел другой")
+	}
+	// Отказы окно не продлевают: через час после первого события ключ свободен.
+	if !c.Allow("a", t0.Add(61*time.Minute)) {
+		t.Fatal("через час предел должен отпустить")
+	}
+	// Просроченные записи не копятся.
+	c.Allow("c", t0.Add(3*time.Hour))
+	if n := len(c.entries); n != 1 {
+		t.Errorf("записей в памяти %d, ждали 1", n)
+	}
+}

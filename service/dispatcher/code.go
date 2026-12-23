@@ -11,6 +11,7 @@ import (
 	"io"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 // codeAlphabet — 31 знак без похожих друг на друга: нет I, L, O, 0 и 1.
@@ -47,9 +48,11 @@ func FormatCode(code string) string {
 
 // NormalizeCode приводит набранный человеком код к виду из базы: без пробелов
 // и дефисов, прописными. Второе значение — годится ли строка как код вообще.
+// Уходят любые пробельные знаки и любые тире: код вставляют из сообщения вместе
+// с переводом строки, а клавиатура телефона меняет дефис на тире.
 func NormalizeCode(s string) (string, bool) {
 	s = strings.ToUpper(strings.Map(func(r rune) rune {
-		if r == ' ' || r == '-' {
+		if unicode.IsSpace(r) || unicode.Is(unicode.Dash, r) {
 			return -1
 		}
 		return r
