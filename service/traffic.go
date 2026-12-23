@@ -85,32 +85,37 @@ func parseStats(stats []*command.Stat) (users, inbounds map[string]Delta) {
 // имена пользователей, которым что-то начислено (для checkLimits).
 // Неизвестные пользователи (удалены из БД) пропускаются.
 func recordTraffic(server, day string, users, inbounds map[string]Delta) ([]string, error) {
+	// Пользователей читаем до транзакции: она должна начаться с записи. Чужую
+	// запись SQLite ждёт только на входе в транзакцию; транзакция, которая уже
+	// что-то прочитала, на первой записи получает «database is locked» сразу, без
+	// ожидания, — а счётчики sing-box к этому моменту сброшены, и трафик пропадает.
+	var found []database.User
+	if len(users) > 0 {
+		names := make([]string, 0, len(users))
+		for n := range users {
+			names = append(names, n)
+		}
+		if err := database.DB.Select("id", "username").Where("username IN ?", names).Find(&found).Error; err != nil {
+			return nil, err
+		}
+	}
+
 	var touched []string
 	err := database.DB.Transaction(func(tx *gorm.DB) error {
-		if len(users) > 0 {
-			names := make([]string, 0, len(users))
-			for n := range users {
-				names = append(names, n)
-			}
-			var found []database.User
-			if err := tx.Select("id", "username").Where("username IN ?", names).Find(&found).Error; err != nil {
+		for _, u := range found {
+			d := users[u.Username]
+			row := database.TrafficDaily{UserID: u.ID, Day: day, Server: server, Upload: d.Up, Download: d.Down}
+			if err := tx.Clauses(clause.OnConflict{
+				Columns:   []clause.Column{{Name: "user_id"}, {Name: "day"}, {Name: "server"}},
+				DoUpdates: incrementAssignments(),
+			}).Create(&row).Error; err != nil {
 				return err
 			}
-			for _, u := range found {
-				d := users[u.Username]
-				row := database.TrafficDaily{UserID: u.ID, Day: day, Server: server, Upload: d.Up, Download: d.Down}
-				if err := tx.Clauses(clause.OnConflict{
-					Columns:   []clause.Column{{Name: "user_id"}, {Name: "day"}, {Name: "server"}},
-					DoUpdates: incrementAssignments(),
-				}).Create(&row).Error; err != nil {
-					return err
-				}
-				if err := tx.Model(&database.User{}).Where("id = ?", u.ID).
-					Update("traffic_used", gorm.Expr("traffic_used + ?", d.Up+d.Down)).Error; err != nil {
-					return err
-				}
-				touched = append(touched, u.Username)
+			if err := tx.Model(&database.User{}).Where("id = ?", u.ID).
+				Update("traffic_used", gorm.Expr("traffic_used + ?", d.Up+d.Down)).Error; err != nil {
+				return err
 			}
+			touched = append(touched, u.Username)
 		}
 		for tag, d := range inbounds {
 			row := database.InboundTrafficDaily{Tag: tag, Day: day, Server: server, Upload: d.Up, Download: d.Down}
@@ -149,6 +154,19 @@ type statsPoller struct {
 
 	mu     sync.Mutex
 	primed bool
+	// Трафик, который прошлый опрос прочитал, но не записал. Счётчики sing-box
+	// сброшены чтением, второй раз их не получить: держим у себя до удачной записи.
+	pendingUsers, pendingInbounds map[string]Delta
+}
+
+// addDeltas прибавляет src к dst.
+func addDeltas(dst, src map[string]Delta) {
+	for k, d := range src {
+		cur := dst[k]
+		cur.Up += d.Up
+		cur.Down += d.Down
+		dst[k] = cur
+	}
 }
 
 func (p *statsPoller) poll() error {
@@ -166,6 +184,9 @@ func (p *statsPoller) poll() error {
 		return nil
 	}
 	users, inbounds := parseStats(stats)
+	addDeltas(users, p.pendingUsers)
+	addDeltas(inbounds, p.pendingInbounds)
+	p.pendingUsers, p.pendingInbounds = nil, nil
 	if len(users) == 0 && len(inbounds) == 0 {
 		return nil
 	}
@@ -175,6 +196,8 @@ func (p *statsPoller) poll() error {
 	}
 	touched, err := recordTraffic(p.server, dayOf(now()), users, inbounds)
 	if err != nil {
+		// Запись — одна транзакция: не записано ничего, значит донести надо всё.
+		p.pendingUsers, p.pendingInbounds = users, inbounds
 		return fmt.Errorf("запись трафика %s: %w", p.server, err)
 	}
 	for _, u := range touched {
