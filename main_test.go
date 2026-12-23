@@ -26,6 +26,7 @@ func TestNewEngine_LogsHidePersonalPaths(t *testing.T) {
 	r.GET("/sub-ruvds/:token", func(*gin.Context) { panic("boom") })
 	r.GET("/check/blob.bin", ok)
 	r.GET("/check/:key/targets", ok)
+	r.GET("/app/:key/", ok)
 	r.GET("/api/stats", ok)
 
 	for _, c := range []struct {
@@ -40,6 +41,7 @@ func TestNewEngine_LogsHidePersonalPaths(t *testing.T) {
 		{"/check/" + probeKey + "/targets", 200, `"/check/REDACTED/targets"`},
 		{"/check/" + probeKey + "/none", 404, `"/check/REDACTED/none"`},
 		{"/check/blob.bin", 200, `"/check/blob.bin"`},
+		{"/app/" + probeKey + "/", 200, `"/app/REDACTED/"`},
 		{"/api/stats?days=7", 200, `"/api/stats?days=7"`},
 	} {
 		out.Reset()

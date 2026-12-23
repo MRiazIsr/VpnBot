@@ -54,9 +54,9 @@ type Config struct {
 // Enabled — без хоста страницы зонд выключен целиком.
 func (c Config) Enabled() bool { return c.Host != "" }
 
-// cleanHost оставляет от значения только имя хоста: люди вписывают в секреты
+// CleanHost оставляет от значения только имя хоста: люди вписывают в секреты
 // адрес со схемой и косой чертой.
-func cleanHost(s string) string {
+func CleanHost(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))
 	s = strings.TrimPrefix(strings.TrimPrefix(s, "https://"), "http://")
 	if i := strings.IndexByte(s, '/'); i >= 0 {
@@ -67,12 +67,12 @@ func cleanHost(s string) string {
 
 func ConfigFromEnv() Config {
 	cfg := Config{
-		Host:      cleanHost(os.Getenv("PROBE_HOST")),
+		Host:      CleanHost(os.Getenv("PROBE_HOST")),
 		TunnelURL: strings.TrimRight(strings.TrimSpace(os.Getenv("PROBE_TUNNEL_URL")), "/"),
 		ExtraPath: strings.TrimSpace(os.Getenv("PROBE_TARGETS_PATH")),
 	}
 	for _, h := range strings.Split(os.Getenv("PROBE_ENTRY_HOSTS"), ",") {
-		if h = cleanHost(h); h != "" {
+		if h = CleanHost(h); h != "" {
 			cfg.EntryHosts = append(cfg.EntryHosts, h)
 		}
 	}

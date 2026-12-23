@@ -59,6 +59,7 @@ jobs:
           EXIT2_SSH_PORT=22
           EXIT2_HOST_KEY=${{ secrets.EXIT2_HOST_KEY }}
           SUBSCRIPTION_HOST=${{ secrets.SUBSCRIPTION_HOST }}
+          MINIAPP_HOST=${{ secrets.MINIAPP_HOST }}
           PROBE_HOST=${{ secrets.PROBE_HOST }}
           PROBE_ENTRY_HOSTS=${{ secrets.PROBE_ENTRY_HOSTS }}
           PROBE_TUNNEL_URL=${{ secrets.PROBE_TUNNEL_URL }}

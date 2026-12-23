@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>Подключение</title>
+<style>
+  :root { --page: #f0f2f5; --card: #ffffff; --fg: #1b1f24; --muted: #57606a; --accent: #0b5cad; --on-accent: #ffffff; --line: rgba(128, 128, 128, .35); }
+  @media (prefers-color-scheme: dark) {
+    :root { --page: #0f1419; --card: #1a2129; --fg: #e6edf3; --muted: #9aa6b2; --accent: #6cb1ff; --on-accent: #0f1419; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--fg); background: var(--page); }
+  main { max-width: 32rem; margin: 0 auto; padding: .75rem; display: grid; gap: .75rem; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 1rem; min-width: 0; }
+  h1, h2 { font-size: 1.1rem; line-height: 1.3; margin: 0 0 .5rem; }
+  p { margin: .5rem 0; }
+  section > :last-child { margin-bottom: 0; }
+  .muted { color: var(--muted); font-size: .9rem; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: .25rem .5rem; min-height: 50px; }
+  .row > :first-child { min-width: 0; overflow-wrap: anywhere; }
+  .acts { display: flex; gap: .5rem; flex: none; }
+  .fact { min-height: 0; padding: .2rem 0; }
+  .fact > :last-child { text-align: right; }
+  button { font: inherit; font-size: .95rem; min-height: 40px; padding: .35rem .75rem; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer; }
+  button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  button[aria-pressed="true"], button.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .copy { min-width: 7.6rem; }
+  #devices { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .4rem; margin-bottom: .5rem; }
+  #devices button { padding: .35rem 0; font-size: .85rem; }
+  #store.pair { flex: 1 0 100%; }
+  #store.pair button { flex: 1; }
+  progress { appearance: none; -webkit-appearance: none; display: block; width: 100%; height: 8px; margin-top: .5rem; border: 0; border-radius: 4px; overflow: hidden; background: var(--line); }
+  progress::-webkit-progress-bar { background: var(--line); }
+  progress::-webkit-progress-value { background: var(--accent); }
+  progress::-moz-progress-bar { background: var(--accent); }
+  .panel { text-align: center; padding: .25rem 0 .75rem; }
+  .panel img { display: block; margin: 0 auto .5rem; width: 220px; max-width: 100%; border-radius: 8px; background: #fff; }
+  textarea { width: 100%; font: .8rem/1.35 ui-monospace, Menlo, Consolas, monospace; color: var(--fg); background: var(--page); border: 1px solid var(--line); border-radius: 8px; padding: .5rem; resize: vertical; }
+  #state::before { content: ""; display: inline-block; width: .65em; height: .65em; margin-right: .5rem; border-radius: 50%; background: #2da44e; }
+  #state.off::before { background: #d4890a; }
+  .wide { width: 100%; min-height: 48px; margin: .5rem 0; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <section id="wait" role="status">
+    <p id="wait-text">Загружаю…</p>
+    <button type="button" id="retry" hidden>Повторить</button>
+  </section>
+
+  <section id="access" hidden>
+    <h1 id="state"></h1>
+    <p id="note" hidden></p>
+    <div class="row fact"><span class="muted">За месяц</span><span id="month"></span></div>
+    <div class="row fact"><span class="muted">Израсходовано</span><span id="used"></span></div>
+    <progress id="bar" aria-label="Израсходовано из лимита" hidden></progress>
+  </section>
+
+  <section id="connect" hidden>
+    <h2 id="connect-title">Подключить устройство</h2>
+    <div id="devices" role="group" aria-label="Устройство"></div>
+    <div class="row" style="flex-wrap: wrap"><span>1. Установите Happ</span><span class="acts" id="store"></span></div>
+    <div class="row"><span id="step2">2. Добавьте доступ в Happ</span><span class="acts" id="add"></span></div>
+    <div class="row"><span>3. Нажмите круглую кнопку в Happ</span></div>
+    <div id="manual" hidden>
+      <p class="muted">Не вышло? Скопируйте ссылку, в Happ нажмите «+» и вставьте её. Или отсканируйте QR со второго экрана.</p>
+    </div>
+    <p class="muted">Уже подключены через другое приложение? Ничего менять не нужно.</p>
+  </section>
+
+  <section id="servers" hidden>
+    <h2>Серверы</h2>
+    <p class="muted">Если один не работает, возьмите другой. Ссылка подходит и для других приложений.</p>
+  </section>
+
+  <!-- Та же страница, открытая в браузере с #add=<токен>: Telegram сам happ:// не открывает -->
+  <section id="happ" hidden>
+    <h1>Добавить доступ в Happ</h1>
+    <p>Разрешите браузеру открыть Happ. Если ничего не произошло, нажмите кнопку.</p>
+    <button type="button" class="main wide" id="open">Открыть Happ</button>
+    <p class="muted">Кнопка не помогла? Проверьте, что Happ установлен. Или скопируйте ссылку, в Happ нажмите «+» и вставьте её.</p>
+  </section>
+</main>
+
+<script>
+'use strict';
+const SUB_BASE = /*SUB_BASE*/;
+const $ = id => document.getElementById(id);
+const hash = new URLSearchParams(location.hash.slice(1));
+
+// Ссылки с официального сайта Happ, 23.12.2026.
+const DEVICES = {
+  iPhone: [['App Store РФ', 'https://apps.apple.com/ru/app/happ-proxy-utility/id6783623643'],
+           ['Другая страна', 'https://apps.apple.com/us/app/happ-proxy-utility/id6504287215']],
+  Android: [['Google Play', 'https://play.google.com/store/apps/details?id=com.happproxy']],
+  Windows: [['Скачать', 'https://github.com/Happ-proxy/happ-desktop/releases/latest/download/setup-Happ.x64.exe']],
+  Mac: [['Скачать', 'https://github.com/Happ-proxy/happ-desktop/releases/latest/download/Happ.macOS.universal.dmg']],
+};
+
+// Свой мостик к Telegram: официальный скрипт лежит на telegram.org, а он из
+// России открывается не у всех. События: https://core.telegram.org/api/web-events
+function tg(eventType, eventData = '') {
+  const both = JSON.stringify({ eventType, eventData });
+  if (window.TelegramWebviewProxy) window.TelegramWebviewProxy.postEvent(eventType, JSON.stringify(eventData));
+  else if (window.external && 'notify' in window.external) window.external.notify(both);
+  else if (window.parent !== window) window.parent.postMessage(both, 'https://web.telegram.org');
+  else return false;
+  return true;
+}
+
+function openLink(url) {
+  if (!tg('web_app_open_link', { url })) window.open(url, '_blank', 'noopener');
+}
+
+function applyTheme() {
+  let t;
+  try { t = JSON.parse(hash.get('tgWebAppThemeParams')) || {}; } catch { return; }
+  const vars = { page: t.secondary_bg_color, card: t.section_bg_color || t.bg_color, fg: t.text_color,
+    muted: t.hint_color, accent: t.button_color, 'on-accent': t.button_text_color };
+  // Половина чужой темы хуже своей: белый текст на белом.
+  if (!Object.values(vars).every(v => /^#[0-9a-f]{6}$/i.test(v))) return;
+  for (const name in vars) document.documentElement.style.setProperty('--' + name, vars[name]);
+}
+
+function button(text, onClick, cls = '') {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = text;
+  b.className = cls;
+  b.addEventListener('click', () => onClick(b));
+  return b;
+}
+
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch {}
+  const t = document.createElement('textarea');
+  t.value = text;
+  document.body.append(t);
+  t.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch {}
+  t.remove();
+  return ok;
+}
+
+// copyButton: onFail показывает ссылку, чтобы её скопировали руками.
+function copyButton(text, onFail) {
+  const b = button('Скопировать', async () => {
+    if (!await copy(text)) return onFail();
+    b.textContent = 'Скопировано';
+    setTimeout(() => { b.textContent = 'Скопировать'; }, 2000);
+  }, 'copy');
+  b.setAttribute('aria-live', 'polite');
+  return b;
+}
+
+// linkRow — строка «название, Скопировать, QR» и скрытая панель под ней.
+function linkRow(parent, name, link, qr) {
+  const row = document.createElement('div');
+  row.className = 'row';
+  const label = document.createElement('span');
+  label.textContent = name;
+  const panel = document.createElement('div');
+  panel.className = 'panel';
+  panel.hidden = true;
+  const area = document.createElement('textarea');
+  area.readOnly = true;
+  area.rows = 3;
+  area.value = link;
+  area.setAttribute('aria-label', 'Ссылка: ' + name);
+  const acts = document.createElement('span');
+  acts.className = 'acts';
+  acts.append(copyButton(link, () => { panel.hidden = false; area.select(); }));
+  if (qr) {
+    const img = document.createElement('img');
+    img.src = 'data:image/png;base64,' + qr;
+    img.alt = 'QR-код: ' + name;
+    panel.append(img);
+    const toggle = button('QR', b => {
+      panel.hidden = !panel.hidden;
+      b.setAttribute('aria-expanded', String(!panel.hidden));
+    });
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.setAttribute('aria-label', 'QR-код: ' + name);
+    acts.append(toggle);
+  }
+  panel.append(area);
+  row.append(label, acts);
+  parent.append(row, panel);
+}
+
+function size(bytes) {
+  const [n, unit] = bytes >= 2 ** 30 ? [bytes / 2 ** 30, 'ГБ'] : [bytes / 2 ** 20, 'МБ'];
+  return n.toLocaleString('ru', { maximumFractionDigits: 1 }) + ' ' + unit;
+}
+
+function pickDevice(name) {
+  for (const b of $('devices').children) b.setAttribute('aria-pressed', String(b.textContent === name));
+  $('store').classList.toggle('pair', DEVICES[name].length > 1);
+  $('store').replaceChildren(...DEVICES[name].map(([text, url]) => button(text, () => openLink(url))));
+}
+
+function thisDevice() {
+  const ua = navigator.userAgent;
+  if (hash.get('tgWebAppPlatform') === 'ios' || /iPhone|iPad/.test(ua)) return 'iPhone'; // iPad называет себя Mac
+  if (/Android/.test(ua)) return 'Android';
+  return /Mac/.test(ua) ? 'Mac' : 'Windows';
+}
+
+function show(d) {
+  $('wait').hidden = true;
+  $('access').hidden = false;
+  $('state').textContent = d.note ? 'Доступ закрыт' : 'Доступ активен';
+  $('state').classList.toggle('off', !!d.note);
+  $('note').textContent = d.note;
+  $('note').hidden = !d.note;
+  $('month').textContent = size(d.month);
+  $('used').textContent = size(d.used) + (d.limit ? ' из ' + size(d.limit) : ', без лимита');
+  if (d.limit) {
+    $('bar').max = d.limit;
+    $('bar').value = Math.min(d.used, d.limit);
+    $('bar').hidden = false;
+  }
+  if (d.note) return;
+
+  const servers = d.servers || [];
+  for (const name in DEVICES) $('devices').append(button(name, () => pickDevice(name)));
+  pickDevice(thisDevice());
+  if (d.add) {
+    $('add').append(button('Добавить', () => openLink(location.origin + location.pathname + d.add), 'main'));
+    linkRow($('manual'), 'Все серверы', d.sub, d.sub_qr);
+    $('manual').hidden = false;
+  } else {
+    $('step2').textContent = '2. Скопируйте ссылку сервера ниже, в Happ нажмите «+» и вставьте её';
+  }
+  $('connect').hidden = false;
+
+  for (const s of servers) linkRow($('servers'), s.name, s.link, s.qr);
+  $('servers').hidden = !servers.length;
+}
+
+function fail(text, canRetry) {
+  $('wait-text').textContent = text;
+  $('retry').hidden = !canRetry;
+}
+
+async function load() {
+  fail('Загружаю…', false);
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), 15000);
+  try {
+    const r = await fetch('data', { method: 'POST', body: hash.get('tgWebAppData'), signal: abort.signal });
+    if (r.status === 401) return fail('Страница устарела. Закройте её и откройте снова из бота.', false);
+    if (!r.ok) throw new Error(r.status);
+    show(await r.json());
+  } catch {
+    fail('Не получилось загрузить данные. Проверьте интернет и повторите.', true);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Токен проверяется по форме: чужую ссылку в Happ через эту страницу не добавить.
+function showHapp(token) {
+  if (!SUB_BASE || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(token)) {
+    return fail('Ссылка не подошла. Откройте страницу снова из бота.', false);
+  }
+  const open = () => { location.href = 'happ://add/' + SUB_BASE + token; };
+  $('wait').hidden = true;
+  $('happ').hidden = false;
+  $('open').addEventListener('click', open);
+  linkRow($('happ'), 'Ссылка', SUB_BASE + token, '');
+  open();
+}
+
+applyTheme();
+$('retry').addEventListener('click', load);
+if (hash.has('add')) showHapp(hash.get('add'));
+else if (hash.get('tgWebAppData')) load();
+else fail('Откройте страницу кнопкой из бота.', false);
+tg('web_app_ready');
+tg('web_app_expand');
+</script>
+</body>
+</html>
