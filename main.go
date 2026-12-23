@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"log"
 	"os"
 	"strconv"
@@ -73,7 +74,7 @@ func main() {
 		log.Println("BOT_TOKEN not set, skipping bot start")
 	}
 
-	r := gin.Default()
+	r := newEngine(os.Stdout, os.Stderr, botToken)
 	// Перед API стоит только Caddy на этой же машине: адрес клиента берём из
 	// его заголовка, а не из заголовка, который прислал сам клиент.
 	if err := r.SetTrustedProxies([]string{"127.0.0.1"}); err != nil {
@@ -87,4 +88,12 @@ func main() {
 	if err := r.Run("127.0.0.1:8085"); err != nil {
 		log.Fatal("Failed to start server:", err)
 	}
+}
+
+// newEngine — gin.Default(), который пишет через logredact: журнал запросов,
+// отладочные строки gin и Recovery печатают путь вместе с токеном подписки.
+func newEngine(out, errOut io.Writer, botToken string) *gin.Engine {
+	gin.DefaultWriter = logredact.NewWriter(out, botToken)
+	gin.DefaultErrorWriter = logredact.NewWriter(errOut, botToken)
+	return gin.Default()
 }
