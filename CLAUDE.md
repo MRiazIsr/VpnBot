@@ -115,6 +115,10 @@ Note: these are relevant only if `vpnbot` binary runs on that host. Currently `v
 - `RUVDS_SSH_PORT` — SSH port (default: 22)
 - `RUVDS_HOST_KEY` — pinned RuVDS host key, `ssh-ed25519 AAAA…`; required for any SSH to RuVDS (no insecure fallback)
 
+### Subscription address (optional)
+
+- `SUBSCRIPTION_HOST` — site host on RuVDS that proxies `/subscription/<token>` to `/sub/<token>` (`docs/subscription-runbook.md`). Empty = the bot gives `https://<SERVER_DOMAIN>/sub/<token>`, which does not open from Russia without a VPN. Set it only after nginx on RuVDS serves the path
+
 ### Probe page (optional)
 
 - `PROBE_HOST` — site host that serves `/check/<key>/`. Empty = the whole feature answers 404 and the bot says it is off
@@ -148,6 +152,8 @@ Two servers, complementary roles:
 **Two subscription endpoints** coexist for backward compatibility:
 - `/sub/:token` — Hetzner-facing (legacy links continue to work; `serverAddr` = `SERVER_IP` = Hetzner IP by default)
 - `/sub-ruvds/:token` — RuVDS-facing (new links; `serverAddr` = RuVDS IP, used when `WireGuardConfig.Enabled=true`)
+
+The bot gives people `https://<SUBSCRIPTION_HOST>/subscription/<token>`: nginx of the decoy site on RuVDS (`deploy/ruvds/subscription/`) rewrites it to `/sub/<token>` on Hetzner. There is no `/subscription` route in vpnbot. Personal links must not reach the site log: `log-no-token.conf` filters both the path and the `Referer`.
 
 Legacy iptables DNAT/MASQUERADE in `service/portforward.go` / `portforward_nft.go` remains for external services; the actual VPN traffic path uses sing-box + WireGuard.
 

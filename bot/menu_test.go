@@ -7,6 +7,7 @@ import (
 	"testing"
 	"vpnbot/database"
 
+	qrcode "github.com/skip2/go-qrcode"
 	tele "gopkg.in/telebot.v3"
 )
 
@@ -252,5 +253,42 @@ func TestTexts_NoDoubleAsterisks(t *testing.T) {
 		if strings.Contains(s, "**") {
 			t.Errorf("двойные звёздочки: %q", s)
 		}
+	}
+}
+
+// Ссылка и QR ведут на сайт, который открывается из России; пока адрес сайта
+// не задан, бот выдаёт прежнюю ссылку.
+func TestConnSub_LinkAndQRAddress(t *testing.T) {
+	for host, want := range map[string]string{
+		"www.site.test": "https://www.site.test/subscription/tok-u11-active",
+		"":              "https://api.test:8443/sub/tok-u11-active",
+	} {
+		t.Run("host="+host, func(t *testing.T) {
+			t.Setenv("SUBSCRIPTION_HOST", host)
+			t.Setenv("SERVER_DOMAIN", "api.test:8443")
+			newTestDB(t)
+			addUser(t, 11, "active")
+			f := newFakeAPI(t)
+			b := newTestBot(t, f)
+			registerHandlers(b)
+
+			b.ProcessUpdate(callbackUpdate(11, "conn_sub"))
+			b.ProcessUpdate(callbackUpdate(11, "conn_sub_qr"))
+
+			if got := f.texts(11); len(got) != 1 || got[0] != "`"+want+"`" {
+				t.Errorf("ссылка %q, ждали %s", got, want)
+			}
+			qr, err := qrcode.Encode(want, qrcode.Medium, 256)
+			if err != nil {
+				t.Fatal(err)
+			}
+			photos := f.params("sendPhoto")
+			if len(photos) != 1 {
+				t.Fatalf("отправлено QR-кодов: %d", len(photos))
+			}
+			if photos[0]["photo"] != string(qr) {
+				t.Errorf("в QR не %s", want)
+			}
+		})
 	}
 }

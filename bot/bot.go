@@ -601,7 +601,12 @@ func escapeMarkdown(s string) string {
 	return replacer.Replace(s)
 }
 
+// buildSubURL — адрес подписки. SUBSCRIPTION_HOST — сайт на RuVDS, который
+// открывается из России без VPN: nginx переводит /subscription/ в /sub/ vpnbot.
 func buildSubURL(token string) string {
+	if host := os.Getenv("SUBSCRIPTION_HOST"); host != "" {
+		return fmt.Sprintf("https://%s/subscription/%s", host, token)
+	}
 	domain := os.Getenv("SERVER_DOMAIN")
 	if domain != "" {
 		return fmt.Sprintf("https://%s/sub/%s", domain, token)
