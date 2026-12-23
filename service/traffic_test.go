@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -217,5 +218,142 @@ func TestTrafficAggregates_EmptyIsNotNil(t *testing.T) {
 	newTrafficTestDB(t)
 	if UserMonthlyHistory(42, 6) == nil || TopUsersForMonth("2026-01", 10) == nil || InboundTrafficRange("2026-01-01", "2026-01-02") == nil {
 		t.Fatal("empty aggregates must be non-nil slices")
+	}
+}
+
+// База в файле, как на проде: блокировки у неё другие, чем у общей памяти.
+func newTrafficFileDB(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "vpn.db")
+	db, err := gorm.Open(sqlite.Open(path), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if err := db.AutoMigrate(&database.User{}, &database.TrafficDaily{}, &database.InboundTrafficDaily{}); err != nil {
+		t.Fatalf("automigrate: %v", err)
+	}
+	old := database.DB
+	database.DB = db
+	t.Cleanup(func() {
+		database.DB = old
+		if sqlDB, err := db.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
+	return path
+}
+
+// Пока в базу пишет кто-то ещё (бот, приём замеров, опрос другого сервера),
+// учёт трафика должен дождаться своей очереди. Счётчики sing-box к этому
+// моменту уже сброшены: отказ записи — это потерянный трафик за интервал.
+func TestRecordTraffic_WaitsForAnotherWriter(t *testing.T) {
+	path := newTrafficFileDB(t)
+	if err := database.DB.Create(&database.User{Username: "alice", UUID: "u1", SubscriptionToken: "t1", TrafficUsed: 1000}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Другой писатель — отдельное соединение с тем же файлом.
+	other, err := gorm.Open(sqlite.Open(path), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if sqlDB, err := other.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
+	busy := other.Begin()
+	if err := busy.Create(&database.User{Username: "bob", UUID: "u2", SubscriptionToken: "t2"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	released := make(chan error, 1)
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		released <- busy.Commit().Error
+	}()
+
+	touched, err := recordTraffic("hetzner", "2026-12-23",
+		map[string]Delta{"alice": {Up: 10, Down: 100}}, map[string]Delta{"DE-TCP": {Up: 10, Down: 100}})
+	if err != nil {
+		t.Fatalf("учёт не дождался другого писателя: %v", err)
+	}
+	if err := <-released; err != nil {
+		t.Fatalf("другой писатель не смог завершить запись: %v", err)
+	}
+	if len(touched) != 1 || touched[0] != "alice" {
+		t.Errorf("touched = %v", touched)
+	}
+
+	var day database.TrafficDaily
+	var alice database.User
+	var inbound database.InboundTrafficDaily
+	database.DB.First(&day)
+	database.DB.Where("username = ?", "alice").First(&alice)
+	database.DB.First(&inbound)
+	if day.Upload != 10 || day.Download != 100 || alice.TrafficUsed != 1110 || inbound.Upload != 10 || inbound.Download != 100 {
+		t.Errorf("трафик записан не полностью: сутки %+v, traffic_used %d, вход %+v", day, alice.TrafficUsed, inbound)
+	}
+}
+
+// Запись не удалась — трафик не пропадает. Счётчики sing-box к этому моменту
+// сброшены, второй раз их не прочитать: опрос держит не записанное у себя и
+// доносит его со следующим чтением, даже если нового трафика нет.
+func TestStatsPoller_KeepsUnrecordedTrafficForNextPoll(t *testing.T) {
+	newTrafficFileDB(t)
+	database.DB.Create(&database.User{Username: "alice", UUID: "u1"})
+
+	traffic := []*command.Stat{stat("user>>>alice>>>traffic>>>downlink", 500), stat("inbound>>>DE-TCP>>>traffic>>>uplink", 7)}
+	var next []*command.Stat
+	p := &statsPoller{
+		server: "hetzner",
+		now:    func() time.Time { return time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC) },
+		query:  func(ctx context.Context, reset bool) ([]*command.Stat, error) { return next, nil },
+	}
+	recorded := func() (int64, int64, int64) {
+		t.Helper()
+		var alice database.User
+		var day database.TrafficDaily
+		var in database.InboundTrafficDaily
+		database.DB.Where("username = ?", "alice").First(&alice)
+		database.DB.Limit(1).Find(&day)
+		database.DB.Limit(1).Find(&in)
+		return alice.TrafficUsed, day.Download, in.Upload
+	}
+	if err := p.poll(); err != nil { // первое чтение выбрасывается
+		t.Fatal(err)
+	}
+
+	// Запись ломается: таблицы суточного учёта нет.
+	if err := database.DB.Migrator().DropTable(&database.TrafficDaily{}); err != nil {
+		t.Fatal(err)
+	}
+	next = traffic
+	if err := p.poll(); err == nil {
+		t.Fatal("запись в отсутствующую таблицу прошла без ошибки")
+	}
+	if err := database.DB.AutoMigrate(&database.TrafficDaily{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Нового трафика нет, но не записанный прошлым опросом должен дойти.
+	next = nil
+	if err := p.poll(); err != nil {
+		t.Fatal(err)
+	}
+	if used, down, in := recorded(); used != 500 || down != 500 || in != 7 {
+		t.Fatalf("после сбоя записано: traffic_used %d, за сутки %d, вход %d; ждали 500, 500, 7", used, down, in)
+	}
+
+	// Донесённое не начисляется второй раз.
+	next = traffic
+	if err := p.poll(); err != nil {
+		t.Fatal(err)
+	}
+	next = nil
+	if err := p.poll(); err != nil {
+		t.Fatal(err)
+	}
+	if used, down, in := recorded(); used != 1000 || down != 1000 || in != 14 {
+		t.Fatalf("итог: traffic_used %d, за сутки %d, вход %d; ждали 1000, 1000, 14", used, down, in)
 	}
 }
