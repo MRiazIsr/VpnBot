@@ -970,6 +970,10 @@ func xdnsOutboundAddr(resolvers string) (string, int) {
 // XDNSResolvers: udp://, tcp://, https://). Формат Xray 26.10+; клиентский MTU
 // больше не задаётся — пакеты по запросам режет сам клиент. "" если нет
 // резолверов, ключа или UUID (setup ещё не делали).
+//
+// Имена клиент разрешает сам: UDP 53 перехватывает выход dns, встроенный DNS
+// спрашивает xdnsInnerDNS через туннель. Без этого запрос устройства к
+// домашнему роутеру (частный адрес) сервер отклоняет: «интернета нет».
 func GenerateXDNSClientConfig(ib database.InboundConfig, user database.User) string {
 	host, port := xdnsOutboundAddr(ib.XDNSResolvers)
 	if host == "" || ib.XDNSEncryption == "" || user.UUID == "" {
@@ -977,6 +981,17 @@ func GenerateXDNSClientConfig(ib database.InboundConfig, user database.User) str
 	}
 	cfg := map[string]any{
 		"log": map[string]any{"loglevel": "warning"},
+		"dns": map[string]any{
+			"tag": "dns-internal", "queryStrategy": "UseIPv4",
+			// Ответ через туннель идёт секунды: штатных 4 с мало.
+			"servers": []any{map[string]any{"address": xdnsInnerDNS, "timeoutMs": 15000}},
+		},
+		// Порядок правил важен: сначала запросы самого встроенного DNS — в
+		// туннель, иначе их поймает перехват и они зациклятся.
+		"routing": map[string]any{"rules": []any{
+			map[string]any{"type": "field", "inboundTag": []string{"dns-internal"}, "outboundTag": "xdns-out"},
+			map[string]any{"type": "field", "network": "udp", "port": "53", "outboundTag": "dns-out"},
+		}},
 		"inbounds": []any{map[string]any{
 			"tag": "socks-in", "listen": "127.0.0.1", "port": 10808,
 			"protocol": "socks",
@@ -994,7 +1009,7 @@ func GenerateXDNSClientConfig(ib database.InboundConfig, user database.User) str
 				"kcpSettings": map[string]any{"tti": xdnsTTI},
 				"finalmask":   json.RawMessage(xdnsClientFinalmask(ib.XDNSDomain, ib.XDNSResolvers)),
 			},
-		}},
+		}, map[string]any{"tag": "dns-out", "protocol": "dns"}},
 	}
 	b, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {

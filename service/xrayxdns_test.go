@@ -139,6 +139,64 @@ func TestXDNSClientFinalmask(t *testing.T) {
 	}
 }
 
+// DoH по адресу с именем для TLS после "#": клиенту не нужен DNS до старта
+// туннеля (в Happ системный DNS идёт в сам туннель — имя DoH не разрешится).
+func TestXDNSClientFinalmask_DoHByAddress(t *testing.T) {
+	fm := xdnsClientFinalmask("t.edgn.net", "https://77.88.8.8/dns-query#common.dot.dns.yandex.net")
+	for _, want := range []string{`"addrs":["https://77.88.8.8/dns-query"]`, `"serverName":"common.dot.dns.yandex.net"`} {
+		if !strings.Contains(fm, want) {
+			t.Errorf("missing %s in %s", want, fm)
+		}
+	}
+	if host, port := xdnsOutboundAddr("https://77.88.8.8/dns-query#common.dot.dns.yandex.net"); host != "77.88.8.8" || port != 443 {
+		t.Errorf("outbound addr = %s:%d, want 77.88.8.8:443", host, port)
+	}
+}
+
+// Запросы имён клиент обрабатывает сам: UDP 53 уходит во встроенный DNS, тот
+// спрашивает резолвер через туннель. Иначе запрос к домашнему роутеру
+// (частный адрес) сервер отклоняет и имена на устройстве не находятся.
+func TestGenerateXDNSClientConfig_DNS(t *testing.T) {
+	cfg := GenerateXDNSClientConfig(xdnsFixture(), database.User{UUID: "550e8400-e29b-41d4-a716-446655440000"})
+	var m struct {
+		DNS struct {
+			Tag     string `json:"tag"`
+			Servers []struct {
+				Address string `json:"address"`
+			} `json:"servers"`
+		} `json:"dns"`
+		Routing struct {
+			Rules []struct {
+				InboundTag  []string `json:"inboundTag"`
+				Network     string   `json:"network"`
+				Port        string   `json:"port"`
+				OutboundTag string   `json:"outboundTag"`
+			} `json:"rules"`
+		} `json:"routing"`
+		Outbounds []struct {
+			Tag      string `json:"tag"`
+			Protocol string `json:"protocol"`
+		} `json:"outbounds"`
+	}
+	if err := json.Unmarshal([]byte(cfg), &m); err != nil {
+		t.Fatalf("not JSON: %v", err)
+	}
+	if m.DNS.Tag == "" || len(m.DNS.Servers) != 1 || m.DNS.Servers[0].Address != xdnsInnerDNS {
+		t.Fatalf("dns = %+v", m.DNS)
+	}
+	// Порядок важен: запросы самого встроенного DNS идут в туннель раньше
+	// правила перехвата, иначе они зациклятся.
+	r := m.Routing.Rules
+	if len(r) != 2 || len(r[0].InboundTag) != 1 || r[0].InboundTag[0] != m.DNS.Tag || r[0].OutboundTag != "xdns-out" ||
+		r[1].Network != "udp" || r[1].Port != "53" || r[1].OutboundTag != "dns-out" {
+		t.Fatalf("routing rules = %+v", r)
+	}
+	// Первый выход — туннель: в него идёт всё, что не попало под правила.
+	if len(m.Outbounds) != 2 || m.Outbounds[0].Tag != "xdns-out" || m.Outbounds[1].Tag != "dns-out" || m.Outbounds[1].Protocol != "dns" {
+		t.Fatalf("outbounds = %+v", m.Outbounds)
+	}
+}
+
 func TestGenerateXDNSClientConfig(t *testing.T) {
 	ib := xdnsFixture()
 	user := database.User{Username: "alice", UUID: "550e8400-e29b-41d4-a716-446655440000"}

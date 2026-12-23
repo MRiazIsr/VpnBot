@@ -17,6 +17,9 @@ const (
 	xdnsEdns0     = 1232
 	// xdnsTTI — интервал mKCP в мс; для xdns документация Xray советует 200.
 	xdnsTTI = 200
+	// xdnsInnerDNS — резолвер имён внутри туннеля; запрос к нему выходит с
+	// сервера выхода, а не с устройства.
+	xdnsInnerDNS = "1.1.1.1"
 )
 
 // ValidateXDNSInbound — проверки полей xdns-инбаунда (без ключей: они
@@ -53,7 +56,7 @@ func xdnsDomainName(s string) string {
 }
 
 // xdnsResolverAddr — адрес резолвера: "udp://IP:53", "tcp://IP" или
-// "https://…/dns-query". Прежний вид "домен:txt+udp://IP:53" сводится к адресу.
+// "https://…/dns-query" (с "#имя" — имя для TLS, если DoH задан адресом). Прежний вид "домен:txt+udp://IP:53" сводится к адресу.
 func xdnsResolverAddr(s string) string {
 	if i := strings.Index(s, "://"); i >= 0 {
 		if j := strings.LastIndex(s[:i], "+"); j >= 0 {
@@ -75,9 +78,15 @@ func xdnsClientResolvers(resolvers string) []map[string]any {
 	for _, r := range splitResolvers(resolvers) {
 		addr := xdnsResolverAddr(r)
 		if u, err := url.Parse(addr); err == nil && u.Scheme == "https" {
+			// "https://IP/dns-query#имя": DoH по адресу, имя только для TLS.
+			sni := u.Hostname()
+			if u.Fragment != "" {
+				sni, u.Fragment = u.Fragment, ""
+				addr = u.String()
+			}
 			doh = append(doh, map[string]any{
 				"addrs":     []string{addr},
-				"tlsConfig": map[string]any{"serverName": u.Hostname()},
+				"tlsConfig": map[string]any{"serverName": sni},
 			})
 			continue
 		}
