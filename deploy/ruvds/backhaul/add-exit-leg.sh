@@ -4,9 +4,19 @@
 #   sing-box-bh-<имя>            SOCKS5 → VLESS + Reality → выход:LEG_PORT
 #   backhaul-fssh-<имя>@vless    SOCKS5 → ssh -D → выход:22
 #
+# Для MTProto (класс mtproto в relay) — ещё по одному SOCKS на каждое плечо,
+# если в параметрах заданы REALITY_SOCKS_PORT_MTPROTO и SSH_SOCKS_PORT_MTPROTO:
+#   второй вход sk-mtproto в адаптере Reality-плеча (outbound общий, как у
+#   адаптера основного плеча) и служба backhaul-fssh-<имя>@mtproto.
+#
 # Только добавляет новые службы на новых портах. Relay, монитор и работающие
 # плечи не трогает и не перезапускает: плечи попадают в выбор после правки
 # /etc/vpnbot/backhaul.json и relay-rerender.sh (docs/second-exit.md).
+#
+# Повторный запуск на работающем плече: адаптер Reality перезапускается,
+# только если его конфиг изменился, и не перезапускается, пока монитор держит
+# людей на плече этого выхода (обход: FORCE=1). Плечи в backhaul.json должны
+# называться <имя>-reality и <имя>-ssh, иначе эта защита их не узнает.
 #
 # Запуск: на RuVDS, от root.
 #   ./add-exit-leg.sh /etc/backhaul/exit-<имя>.env
@@ -26,6 +36,12 @@ for v in EXIT_NAME EXIT_IP EXIT_HOST_KEY LEG_PORT LEG_SNI LEG_UUID LEG_PUBLIC_KE
   [[ -n "${!v:-}" ]] || die "параметр $v не задан в $PARAMS"
 done
 [[ "$EXIT_NAME" =~ ^[a-z0-9]+$ ]] || die "EXIT_NAME — только строчные латинские буквы и цифры"
+MT_REALITY_PORT="${REALITY_SOCKS_PORT_MTPROTO:-}"
+MT_SSH_PORT="${SSH_SOCKS_PORT_MTPROTO:-}"
+if [[ -n "$MT_REALITY_PORT" || -n "$MT_SSH_PORT" ]]; then
+  [[ -n "$MT_REALITY_PORT" && -n "$MT_SSH_PORT" ]] \
+    || die "REALITY_SOCKS_PORT_MTPROTO и SSH_SOCKS_PORT_MTPROTO задаются вместе"
+fi
 [[ "$(id -u)" == "0" ]] || die "запускать от root"
 
 SB="${SINGBOX_RELAY_BIN:-/usr/local/bin/sing-box}"
@@ -40,6 +56,7 @@ PROBE_PORT="${PROBE_PORT:-18080}"
 
 REALITY_UNIT="sing-box-bh-${EXIT_NAME}.service"
 FSSH_UNIT="backhaul-fssh-${EXIT_NAME}@vless.service"
+FSSH_MT_UNIT="backhaul-fssh-${EXIT_NAME}@mtproto.service"
 
 # Занятый порт: чужому процессу не мешаем, свою службу при повторном запуске узнаём.
 port_free_or_ours() {
@@ -52,16 +69,26 @@ port_free_or_ours() {
 }
 port_free_or_ours "$REALITY_SOCKS_PORT" "$REALITY_UNIT"
 port_free_or_ours "$SSH_SOCKS_PORT" "$FSSH_UNIT"
+if [[ -n "$MT_REALITY_PORT" ]]; then
+  port_free_or_ours "$MT_REALITY_PORT" "$REALITY_UNIT"
+  port_free_or_ours "$MT_SSH_PORT" "$FSSH_MT_UNIT"
+fi
 
 # ───────────────────── Reality-плечо ─────────────────────
 LEG_CONF="${RELAY_DIR}/leg-${EXIT_NAME}.json"
 log "адаптер Reality-плеча: 127.0.0.1:${REALITY_SOCKS_PORT} → ${EXIT_NAME}"
+INBOUNDS="    { \"type\": \"socks\", \"tag\": \"sk-vless\", \"listen\": \"127.0.0.1\", \"listen_port\": ${REALITY_SOCKS_PORT} }"
+if [[ -n "$MT_REALITY_PORT" ]]; then
+  log "  и для MTProto: 127.0.0.1:${MT_REALITY_PORT}"
+  INBOUNDS="${INBOUNDS},
+    { \"type\": \"socks\", \"tag\": \"sk-mtproto\", \"listen\": \"127.0.0.1\", \"listen_port\": ${MT_REALITY_PORT} }"
+fi
 ( umask 077
   cat > "${LEG_CONF}.new" <<JSON
 {
   "log": { "level": "warn" },
   "inbounds": [
-    { "type": "socks", "tag": "sk-vless", "listen": "127.0.0.1", "listen_port": ${REALITY_SOCKS_PORT} }
+${INBOUNDS}
   ],
   "outbounds": [
     {
@@ -83,6 +110,14 @@ log "адаптер Reality-плеча: 127.0.0.1:${REALITY_SOCKS_PORT} → ${EX
 JSON
 )
 "$SB" check -c "${LEG_CONF}.new" || { rm -f "${LEG_CONF}.new"; die "конфиг плеча не прошёл sing-box check"; }
+LEG_CHANGED=1
+cmp -s "${LEG_CONF}.new" "$LEG_CONF" 2>/dev/null && LEG_CHANGED=0
+# Перезапуск адаптера рвёт соединения, которые сейчас идут через этот выход.
+if [[ "$LEG_CHANGED" == "1" && -e "$LEG_CONF" && "${FORCE:-0}" != "1" ]] \
+   && grep -qE "\"active\": *\"${EXIT_NAME}-" /var/lib/vpnbot/backhaul-state.json 2>/dev/null; then
+  rm -f "${LEG_CONF}.new"
+  die "монитор сейчас держит людей на плече выхода ${EXIT_NAME}: перезапуск адаптера их оборвёт. Дождитесь возврата на основной выход или запустите с FORCE=1"
+fi
 mv -f "${LEG_CONF}.new" "$LEG_CONF"
 cat > "/etc/systemd/system/${REALITY_UNIT}" <<UNIT
 [Unit]
@@ -110,6 +145,10 @@ if ! grep -qF "${EXIT_IP} ${EXIT_HOST_KEY}" "$KNOWN_HOSTS"; then
   printf '%s %s\n' "$EXIT_IP" "$EXIT_HOST_KEY" >> "$KNOWN_HOSTS"
 fi
 ( umask 077; echo "SOCKS_PORT=${SSH_SOCKS_PORT}" > "/etc/backhaul/fssh-${EXIT_NAME}-vless.env" )
+if [[ -n "$MT_SSH_PORT" ]]; then
+  log "  и для MTProto: 127.0.0.1:${MT_SSH_PORT}"
+  ( umask 077; echo "SOCKS_PORT=${MT_SSH_PORT}" > "/etc/backhaul/fssh-${EXIT_NAME}-mtproto.env" )
+fi
 cat > "/etc/systemd/system/backhaul-fssh-${EXIT_NAME}@.service" <<UNIT
 [Unit]
 Description=backhaul: SSH-плечо RuVDS → выход ${EXIT_NAME} для класса %i
@@ -154,14 +193,25 @@ WantedBy=multi-user.target
 UNIT
 
 systemctl daemon-reload
-systemctl enable "$REALITY_UNIT" "$FSSH_UNIT" >/dev/null
-systemctl restart "$REALITY_UNIT" "$FSSH_UNIT"
+systemctl enable "$REALITY_UNIT" >/dev/null
+if [[ "$LEG_CHANGED" == "1" ]] || ! systemctl is-active --quiet "$REALITY_UNIT"; then
+  systemctl restart "$REALITY_UNIT"
+fi
+# Работающее SSH-плечо не перезапускается: enable --now только запускает новое.
+systemctl enable --now "$FSSH_UNIT" >/dev/null
+if [[ -n "$MT_SSH_PORT" ]]; then
+  systemctl enable --now "$FSSH_MT_UNIT" >/dev/null
+fi
 
 # ───────────────────── проверка ─────────────────────
 # Тот же путь, которым ходит монитор: через SOCKS плеча до пробника выхода.
 sleep 3
 FAIL=0
-for pair in "Reality:${REALITY_SOCKS_PORT}" "SSH:${SSH_SOCKS_PORT}"; do
+PAIRS=("Reality:${REALITY_SOCKS_PORT}" "SSH:${SSH_SOCKS_PORT}")
+if [[ -n "$MT_REALITY_PORT" ]]; then
+  PAIRS+=("Reality-MTProto:${MT_REALITY_PORT}" "SSH-MTProto:${MT_SSH_PORT}")
+fi
+for pair in "${PAIRS[@]}"; do
   name="${pair%%:*}"; port="${pair##*:}"
   if curl -fsS --max-time 10 --socks5 "127.0.0.1:${port}" \
        "http://${BACKEND_HOST}:${PROBE_PORT}/healthz" >/dev/null 2>&1; then
@@ -176,7 +226,8 @@ done
 cat <<NEXT
 
 Плечи работают, но в выбор ещё не попали. Дальше (docs/second-exit.md):
-  1. добавить в /etc/vpnbot/backhaul.json плечи с socks_port ${REALITY_SOCKS_PORT} и ${SSH_SOCKS_PORT};
+  1. добавить в /etc/vpnbot/backhaul.json плечи с socks_port ${REALITY_SOCKS_PORT} и ${SSH_SOCKS_PORT}
+     (для MTProto — socks_port.mtproto ${MT_REALITY_PORT:-не задан} и ${MT_SSH_PORT:-не задан});
   2. ./relay-rerender.sh — соберёт конфиг relay и сверит его с работающим;
   3. перезапуск relay и монитора — только по слову владельца: рвёт соединения на секунду.
 NEXT
