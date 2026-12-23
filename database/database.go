@@ -98,7 +98,7 @@ type ConnectionLog struct {
 	Reason    string    `json:"reason"`
 }
 
-// ProbeResult — один замер одной цели со страницы-зонда (service/probe).
+// ProbeResult — один замер одной цели со страницы-зонда или из приложения (service/probe).
 // Прогон — все строки с одним RunID. Адрес клиента не хранится: оператора
 // называет сам человек.
 type ProbeResult struct {
@@ -117,6 +117,43 @@ type ProbeResult struct {
 	Bytes      int64     `json:"bytes"`
 	Ms         int64     `json:"ms"`
 	Err        string    `json:"err"`
+	Source     string    `json:"source"`      // "page" или "app"; у старых строк пусто — это страница
+	AppVersion string    `json:"app_version"` // версия приложения
+	Trigger    string    `json:"trigger"`     // повод замера у приложения
+}
+
+// AppDevice — устройство со своим приложением (service/dispatcher). Ключ
+// устройства лежит только хешем; сетевой адрес не хранится.
+type AppDevice struct {
+	ID          uint       `gorm:"primaryKey" json:"id"`
+	UserID      uint       `gorm:"index" json:"user_id"`
+	Fingerprint string     `gorm:"index" json:"-"`       // отпечаток устройства от приложения
+	KeyHash     string     `gorm:"uniqueIndex" json:"-"` // хеш ключа устройства
+	Model       string     `json:"model"`
+	AppVersion  string     `json:"app_version"`
+	CreatedAt   time.Time  `json:"created_at"`
+	LastSeenAt  time.Time  `json:"last_seen_at"`
+	RevokedAt   *time.Time `json:"revoked_at"`
+}
+
+// AppLoginCode — одноразовый код входа в приложение. Сам код не хранится.
+type AppLoginCode struct {
+	ID        uint   `gorm:"primaryKey"`
+	CodeHash  string `gorm:"uniqueIndex"`
+	UserID    uint   `gorm:"index"`
+	ExpiresAt time.Time
+	UsedAt    *time.Time
+	CreatedAt time.Time
+}
+
+// AppLog — журнал приложения, присланный кнопкой «Отправить журнал». У
+// устройства хранятся несколько последних (api/handlers/app.go).
+type AppLog struct {
+	ID         uint      `gorm:"primaryKey" json:"id"`
+	DeviceID   uint      `gorm:"index" json:"device_id"`
+	UserID     uint      `json:"user_id"`
+	ReceivedAt time.Time `json:"received_at"`
+	Body       string    `gorm:"type:text" json:"body"`
 }
 
 // TelemetConfig — настройки MTProto прокси (синглтон, одна запись)
@@ -319,7 +356,7 @@ func Init(path string) {
 	}
 
 	// Миграция схемы
-	err = DB.AutoMigrate(&User{}, &ConnectionLog{}, &InboundConfig{}, &TelemetConfig{}, &TelemetUser{}, &WireGuardConfig{}, &TrafficDaily{}, &InboundTrafficDaily{}, &ProbeResult{})
+	err = DB.AutoMigrate(&User{}, &ConnectionLog{}, &InboundConfig{}, &TelemetConfig{}, &TelemetUser{}, &WireGuardConfig{}, &TrafficDaily{}, &InboundTrafficDaily{}, &ProbeResult{}, &AppDevice{}, &AppLoginCode{}, &AppLog{})
 	if err != nil {
 		log.Fatal("Migration failed:", err)
 	}

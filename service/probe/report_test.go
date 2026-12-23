@@ -281,3 +281,51 @@ func TestNormalize_StripsInvisibleAndCollapsesSpaces(t *testing.T) {
 		t.Errorf("оператор = %q, ждали одну строку с одиночными пробелами", r.Operator)
 	}
 }
+
+// Замер своего приложения: путь проверен настоящим соединением ядра (вид path),
+// к прогону приложены версия приложения и повод замера.
+func TestNormalize_AppFields(t *testing.T) {
+	r := goodReport("run-00000001")
+	r.Source, r.AppVersion, r.Trigger = "app", "1.0.0\n(7)", "stall"
+	r.Results[0].Kind = KindPath
+	if err := r.Normalize(testNow); err != nil || r.Results[0].Kind != KindPath || r.Trigger != "stall" || r.AppVersion != "1.0.0 (7)" || r.Source != "app" {
+		t.Fatalf("%+v, %v", r, err)
+	}
+	r.Trigger = "что-то"
+	_ = r.Normalize(testNow)
+	if r.Trigger != "" {
+		t.Error("неизвестный повод должен стать пустым")
+	}
+	for _, trig := range []string{"connect", "netchange", "stall", "daily", "task", "manual"} {
+		r.Trigger = trig
+		if _ = r.Normalize(testNow); r.Trigger != trig {
+			t.Errorf("повод %q не принят: %q", trig, r.Trigger)
+		}
+	}
+	r.AppVersion, r.Source = strings.Repeat("9", 40), "приложение\nномер два"
+	_ = r.Normalize(testNow)
+	if utf8.RuneCountInString(r.AppVersion) != 24 || utf8.RuneCountInString(r.Source) != 8 || strings.Contains(r.Source, "\n") {
+		t.Errorf("версия %q и источник %q не обрезаны до 24 и 8 знаков", r.AppVersion, r.Source)
+	}
+}
+
+func TestSave_StoresAppFields(t *testing.T) {
+	db := testDB(t)
+	r := goodReport("run-00000001")
+	r.Source, r.AppVersion, r.Trigger = "app", "1.0.0", "netchange"
+	r.Results[0].ID, r.Results[0].Kind = "path:DE-MSK-TCP", KindPath
+	if n, err := Save(db, 7, r, testNow); err != nil || n != 2 {
+		t.Fatalf("Save = %d, %v", n, err)
+	}
+	var rows []database.ProbeResult
+	db.Find(&rows)
+	for _, row := range rows {
+		if row.Source != "app" || row.AppVersion != "1.0.0" || row.Trigger != "netchange" {
+			t.Errorf("строка %s: источник %q, версия %q, повод %q", row.TargetID, row.Source, row.AppVersion, row.Trigger)
+		}
+	}
+	var path database.ProbeResult
+	if err := db.Where("target_id = ?", "path:DE-MSK-TCP").First(&path).Error; err != nil || path.Kind != KindPath || !path.OK {
+		t.Errorf("строка пути: %+v, %v", path, err)
+	}
+}

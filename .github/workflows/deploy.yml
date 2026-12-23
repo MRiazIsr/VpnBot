@@ -64,6 +64,8 @@ jobs:
           PROBE_ENTRY_HOSTS=${{ secrets.PROBE_ENTRY_HOSTS }}
           PROBE_TUNNEL_URL=${{ secrets.PROBE_TUNNEL_URL }}
           PROBE_TARGETS_PATH=/etc/vpnbot/probe-targets.json
+          APP_HOSTS=${{ secrets.APP_HOSTS }}
+          SUPPORT_URL=${{ secrets.SUPPORT_URL }}
           ENVEOF
           chmod 600 /opt/VpnBot/.env
           echo "Environment file written"

@@ -58,6 +58,19 @@ func whitelistConfigs(inbounds []database.InboundConfig, user database.User) []j
 	return out
 }
 
+// subscriptionLinks — ссылки подписки /sub: то же получает своё приложение
+// (api/handlers/app.go).
+func subscriptionLinks(inbounds []database.InboundConfig, user database.User, serverIP string) []string {
+	links := []string{}
+	for _, ib := range inbounds {
+		if !inSubscription(ib) {
+			continue
+		}
+		links = append(links, service.GenerateLinksForInbound(ib, user, serverIP)...)
+	}
+	return links
+}
+
 func GetSubscription() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		token := c.Param("token")
@@ -103,13 +116,7 @@ func GetSubscription() gin.HandlerFunc {
 			return
 		}
 
-		links := []string{}
-		for _, ib := range inbounds {
-			if !inSubscription(ib) {
-				continue
-			}
-			links = append(links, service.GenerateLinksForInbound(ib, user, serverIP)...)
-		}
+		links := subscriptionLinks(inbounds, user, serverIP)
 
 		body := base64.StdEncoding.EncodeToString([]byte(strings.Join(links, "\n")))
 

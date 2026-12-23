@@ -35,7 +35,7 @@ var (
 	runIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{8,40}$`)
 )
 
-// ReportResult — замер одной цели, как его прислала страница.
+// ReportResult — замер одной цели, как его прислала страница или приложение.
 type ReportResult struct {
 	ID    string `json:"id"`
 	Mode  string `json:"mode"`
@@ -54,11 +54,16 @@ type Report struct {
 	NetType  string         `json:"net_type"`
 	Profile  string         `json:"profile"`
 	Results  []ReportResult `json:"results"`
+
+	// Источник ставит обработчик, а не клиент: "page" — страница, "app" — приложение.
+	Source     string `json:"source"`
+	AppVersion string `json:"app_version"`
+	Trigger    string `json:"trigger"` // повод замера, см. validTrigger
 }
 
-// clean делает из чужой строки одну строку не длиннее max знаков: она попадёт
+// Clean делает из чужой строки одну строку не длиннее max знаков: она попадёт
 // в сообщение бота и в сводку.
-func clean(s string, max int) string {
+func Clean(s string, max int) string {
 	// Невидимые разделители строк и знаки направления письма (U+2028, U+202E…)
 	// дали бы в сообщении бота поддельные строки, поэтому уходят вместе с управляющими.
 	s = strings.Map(func(r rune) rune {
@@ -76,7 +81,16 @@ func clean(s string, max int) string {
 
 func validKind(k string) bool {
 	switch k {
-	case KindRU, KindWorld, KindEntry, KindPort, KindTunnel, KindExtra:
+	case KindRU, KindWorld, KindEntry, KindPort, KindTunnel, KindExtra, KindPath:
+		return true
+	}
+	return false
+}
+
+// validTrigger — поводы, по которым приложение мерит само.
+func validTrigger(s string) bool {
+	switch s {
+	case "connect", "netchange", "stall", "daily", "task", "manual":
 		return true
 	}
 	return false
@@ -93,12 +107,17 @@ func (r *Report) Normalize(now time.Time) error {
 	if taken.Before(now.Add(-maxSkewPast)) || taken.After(now.Add(maxSkewFuture)) {
 		r.TakenAt = now.Unix()
 	}
-	r.Operator = clean(r.Operator, 32)
-	r.NetType = clean(r.NetType, 16)
-	r.Profile = clean(r.Profile, 64)
+	r.Operator = Clean(r.Operator, 32)
+	r.NetType = Clean(r.NetType, 16)
+	r.Profile = Clean(r.Profile, 64)
+	r.Source = Clean(r.Source, 8)
+	r.AppVersion = Clean(r.AppVersion, 24)
+	if !validTrigger(r.Trigger) {
+		r.Trigger = ""
+	}
 	for i := range r.Results {
 		res := &r.Results[i]
-		if res.ID == "" || len(res.ID) > maxResultIDLen || res.ID != clean(res.ID, maxResultIDLen) || !validMode(res.Mode) {
+		if res.ID == "" || len(res.ID) > maxResultIDLen || res.ID != Clean(res.ID, maxResultIDLen) || !validMode(res.Mode) {
 			return ErrInvalid
 		}
 		if !validKind(res.Kind) {
@@ -114,7 +133,7 @@ func (r *Report) Normalize(now time.Time) error {
 			// Итог выкачки считает сервер: правило 200 КБ не зависит от страницы.
 			res.OK = res.Bytes >= MinBytes
 		}
-		res.Err = clean(res.Err, 80)
+		res.Err = Clean(res.Err, 80)
 	}
 	return nil
 }
@@ -150,6 +169,7 @@ func Save(db *gorm.DB, userID uint, r Report, now time.Time) (int, error) {
 			RunID: r.RunID, TargetID: res.ID, UserID: userID,
 			TakenAt: time.Unix(r.TakenAt, 0).UTC(), ReceivedAt: now.UTC(),
 			Operator: r.Operator, NetType: r.NetType, Profile: r.Profile,
+			Source: r.Source, AppVersion: r.AppVersion, Trigger: r.Trigger,
 			Mode: res.Mode, Kind: res.Kind, OK: res.OK, Bytes: res.Bytes, Ms: res.Ms, Err: res.Err,
 		})
 	}

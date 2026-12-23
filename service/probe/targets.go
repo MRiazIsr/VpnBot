@@ -27,6 +27,7 @@ const (
 	KindPort   = "port"          // порт профиля
 	KindTunnel = "tunnel"        // адрес, достижимый из России только через VPN
 	KindExtra  = "extra"         // своя цель из файла
+	KindPath   = "path"          // путь своего приложения: настоящее соединение ядра и выкачка
 )
 
 const (

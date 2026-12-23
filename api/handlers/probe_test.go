@@ -295,3 +295,17 @@ func TestProbe_NoRedirectBeforeKeyCheck(t *testing.T) {
 		}
 	}
 }
+
+// Источник замера знает сервер: страница не может выдать себя за приложение.
+func TestProbe_ReportSourceIsPage(t *testing.T) {
+	r, user := newProbeEnv(t)
+	path := "/check/" + probe.Key([]byte(probeTestSecret), user.ID) + "/report"
+	body := `{"run_id":"run-00000001","source":"app","results":[{"id":"ru:ya.ru","mode":"reach","kind":"control_ru","ok":true}]}`
+	if w := probeDo(r, "POST", path, body); w.Code != http.StatusOK {
+		t.Fatalf("отчёт: %d %s", w.Code, w.Body.String())
+	}
+	var row database.ProbeResult
+	if err := database.DB.First(&row).Error; err != nil || row.Source != "page" {
+		t.Errorf("источник = %q, %v; ждали page", row.Source, err)
+	}
+}

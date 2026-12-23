@@ -16,7 +16,8 @@ const (
 
 // RunVerdict сводит строки одного прогона в один вывод.
 //
-// «Свои данные» — выкачка не меньше MinBytes через наш адрес или порт профиля.
+// «Свои данные» — выкачка не меньше MinBytes через наш адрес, порт профиля или
+// путь приложения.
 // Стук в порт (knock) данными не считается: под белым списком соединение
 // устанавливается и без них.
 func RunVerdict(rows []database.ProbeResult) string {
@@ -33,7 +34,7 @@ func RunVerdict(rows []database.ProbeResult) string {
 			ru = true
 		case r.Kind == KindWorld && r.OK:
 			world = true
-		case (r.Kind == KindEntry || r.Kind == KindPort) && r.Mode == ModeBytes:
+		case (r.Kind == KindEntry || r.Kind == KindPort || r.Kind == KindPath) && r.Mode == ModeBytes:
 			if r.OK {
 				own = true
 			} else if r.Bytes > 0 {

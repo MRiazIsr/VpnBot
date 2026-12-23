@@ -46,3 +46,29 @@ func TestRunVerdict(t *testing.T) {
 		}
 	}
 }
+
+// Путь приложения — выкачка через настоящее соединение ядра: это «свои данные»
+// наравне с адресом входа и портом профиля.
+func TestRunVerdict_PathCountsAsOwnData(t *testing.T) {
+	ru := row(KindRU, ModeReach, true, 0)
+	world, noWorld := row(KindWorld, ModeReach, true, 0), row(KindWorld, ModeReach, false, 0)
+	path := row(KindPath, ModeBytes, true, 262144)
+	deadPath := row(KindPath, ModeBytes, false, 0)
+	slowPath := row(KindPath, ModeBytes, false, 20000)
+
+	for name, c := range map[string]struct {
+		rows []database.ProbeResult
+		want string
+	}{
+		"ru отвечает, world нет, путь качает":        {[]database.ProbeResult{ru, noWorld, path}, VerdictWhitePass},
+		"ru отвечает, world нет, путь молчит":        {[]database.ProbeResult{ru, noWorld, deadPath}, VerdictWhitelist},
+		"ru и world отвечают, путь качает":           {[]database.ProbeResult{ru, world, path}, VerdictOpen},
+		"ru и world отвечают, путь оборвался":        {[]database.ProbeResult{ru, world, slowPath}, VerdictFreeze},
+		"один путь мёртв, другой качает":             {[]database.ProbeResult{ru, world, deadPath, path}, VerdictOpen},
+		"прогон из одних путей — не замер через VPN": {[]database.ProbeResult{path}, VerdictOpen},
+	} {
+		if got := RunVerdict(c.rows); got != c.want {
+			t.Errorf("%s: %q, ждали %q", name, got, c.want)
+		}
+	}
+}

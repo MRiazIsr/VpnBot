@@ -135,6 +135,9 @@ func SetupRouter(r *gin.Engine, jwtSecret []byte) {
 	// Страница-зонд: замеры из сети пользователя (service/probe)
 	handlers.RegisterProbe(r)
 
+	// Диспетчер для своего приложения (service/dispatcher)
+	handlers.RegisterApp(r)
+
 	// Мини-апп бота: страница и данные по подписи Telegram
 	bot.RegisterMiniApp(r)
 }
