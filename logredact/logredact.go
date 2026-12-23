@@ -1,4 +1,5 @@
-// Package logredact вырезает секреты (токен бота) из вывода log.
+// Package logredact вырезает из журналов секреты: токен бота, токены подписки
+// и ключи страницы-зонда.
 package logredact
 
 import (
@@ -15,15 +16,21 @@ const (
 // Форма токена Telegram: <id>:<35 символов>.
 var tokenShape = regexp.MustCompile(`\d{6,}:[A-Za-z0-9_-]{30,}`)
 
+// Личная часть путей /sub/<токен>, /sub-ruvds/<токен> и /check/<номер>-<подпись>.
+// То же правило для журнала Caddy — deploy/hetzner/caddy-api-log.snippet.
+var personalPath = regexp.MustCompile(`(/sub/|/sub-ruvds/)[^/?\s"]+|(/check/)\d+-[^/?\s"]+`)
+
 // Redact заменяет на <redacted> каждое вхождение секретов (короче 8 символов
-// игнорируются), затем всё, что похоже по форме на токен бота.
+// игнорируются) и всё, что похоже по форме на токен бота, а личную часть
+// путей — на REDACTED.
 func Redact(s string, secrets ...string) string {
 	for _, sec := range secrets {
 		if len(sec) >= minSecret {
 			s = strings.ReplaceAll(s, sec, placeholder)
 		}
 	}
-	return tokenShape.ReplaceAllString(s, placeholder)
+	s = tokenShape.ReplaceAllString(s, placeholder)
+	return personalPath.ReplaceAllString(s, "${1}${2}REDACTED")
 }
 
 type writer struct {

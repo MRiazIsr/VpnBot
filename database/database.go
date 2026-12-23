@@ -9,11 +9,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"os"
 	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 // JSONStringArray хранится в SQLite как JSON-строка, но сериализуется в JSON как []string
@@ -303,7 +305,15 @@ type InboundConfig struct {
 
 func Init(path string) {
 	var err error
-	DB, err = gorm.Open(sqlite.Open(path), &gorm.Config{})
+	DB, err = gorm.Open(sqlite.Open(path), &gorm.Config{
+		// Как logger.Default, но SQL печатается без значений: в них токены подписки и UUID.
+		Logger: logger.New(log.New(os.Stdout, "\r\n", log.LstdFlags), logger.Config{
+			SlowThreshold:        200 * time.Millisecond,
+			LogLevel:             logger.Warn,
+			Colorful:             true,
+			ParameterizedQueries: true,
+		}),
+	})
 	if err != nil {
 		log.Fatal("Failed to connect to database:", err)
 	}
