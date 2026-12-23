@@ -28,7 +28,7 @@ https://<хост сайта>/app/<ключ>/ → nginx на RuVDS → https://<
    ```bash
    for p in /net-takoy-stranicy /app/x/ /app/1-0000000000000000/; do curl -s -o /dev/null -w "%{http_code} %{size_download} $p\n" https://<хост сайта>$p; done
    ```
-7. По желанию обновить на Hetzner фильтр журнала Caddy (`deploy/hetzner/caddy-api-log.snippet`): он теперь прячет и ключи `/check/` и `/app/`.
+7. Журналы Caddy на Hetzner прячут ключи `/check/` и `/app/` с 23.12.2026 (`deploy/hetzner/caddy-api-log.snippet`). На новом сервере поставить оба блока.
 8. Задать секрет GitHub `MINIAPP_HOST` = `<хост сайта>` (без `https://`) и запустить Deploy.
 9. Проверить на телефонах, VPN и Wi-Fi выключены:
    - «🔑 Подключиться» → «📱 Всё на одном экране»: видны доступ, шаги, серверы.
