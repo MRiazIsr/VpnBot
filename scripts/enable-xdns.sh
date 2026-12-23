@@ -22,9 +22,9 @@ set -euo pipefail
 
 TARGET="${1:?нужна ssh-цель Hetzner, например root@host}"
 KEY="${2:-}"
-# Яндекс: его запросы до нашего сервера доходят (замер 22.12.2026). Три вида
-# доступа — на случай, если оператор душит DNS по UDP.
-RESOLVERS="${3:-udp://77.88.8.8:53,tcp://77.88.8.8,https://common.dot.dns.yandex.net/dns-query}"
+# Только DoH Яндекса: Xray недоступный адрес не обходит, а канал нужен там, где
+# UDP закрыт (замер 23.12.2026 — docs/xdns-runbook.md, «Резолверы»).
+RESOLVERS="${3:-https://common.dot.dns.yandex.net/dns-query}"
 
 ssh ${KEY:+-i "$KEY"} -o ConnectTimeout=10 "$TARGET" XDNS_RESOLVERS="$RESOLVERS" python3 - <<'PY'
 import json, os, sqlite3, sys, time, urllib.request, urllib.error
