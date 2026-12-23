@@ -24,6 +24,7 @@ package backhaul
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"sort"
 	"strings"
@@ -84,7 +85,10 @@ type PortMap struct {
 	Class      ServiceClass `json:"class"`       // какой selector обслуживает
 	ListenPort int          `json:"listen_port"` // публичный порт на RuVDS
 	TargetPort int          `json:"target_port"` // backend-порт на Hetzner (за WG)
-	Comment    string       `json:"comment,omitempty"`
+	// TargetHost — адрес цели на выходе, если он не backend_host. Нужен для
+	// сервисов, которые слушают loopback выхода (telemt). Пусто = backend_host.
+	TargetHost string `json:"target_host,omitempty"`
+	Comment    string `json:"comment,omitempty"`
 }
 
 // LocalSocks — SOCKS-вход relay на loopback. Через него вход на Xray отдаёт
@@ -285,6 +289,9 @@ func (c *Config) Validate() error {
 		}
 		if p.TargetPort <= 0 || p.TargetPort > 65535 {
 			return fmt.Errorf("inbound %q: некорректный target_port %d", p.Tag, p.TargetPort)
+		}
+		if p.TargetHost != "" && net.ParseIP(p.TargetHost) == nil {
+			return fmt.Errorf("inbound %q: target_host %q — не IP-адрес", p.Tag, p.TargetHost)
 		}
 		if prev, dup := listen[p.ListenPort]; dup {
 			return fmt.Errorf("listen_port %d занят дважды: %s и %s", p.ListenPort, prev, p.Tag)

@@ -25,13 +25,17 @@ func BuildRelayConfig(c *Config) (map[string]any, error) {
 
 	inbounds := make([]any, 0, len(c.Ports))
 	for _, p := range c.Ports {
+		target := c.BackendHost
+		if p.TargetHost != "" {
+			target = p.TargetHost
+		}
 		inbounds = append(inbounds, map[string]any{
 			"type":             "direct",
 			"tag":              p.Tag,
 			"listen":           c.RelayListen,
 			"listen_port":      p.ListenPort,
 			"network":          "tcp",
-			"override_address": c.BackendHost,
+			"override_address": target,
 			"override_port":    p.TargetPort,
 			"tcp_fast_open":    false,
 		})
