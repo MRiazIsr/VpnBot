@@ -267,15 +267,19 @@ systemctl restart backhaul-fssh@mtproto    # старая сессия ssh де�
 ```bash
 for p in 11090 11092 11094 11095; do
   for t in "lk.rt.ru 9443" "cdn.moskva.live 19443"; do set -- $t
-    curl -s -o /dev/null -w "socks $p $1: verify=%{ssl_verify_result} tls=%{time_appconnect}\n" \
+    curl -s -o /dev/null -w "socks $p $1: verify=%{ssl_verify_result} tls=%{time_appconnect}" \
       --socks5 127.0.0.1:$p --resolve "$1:$2:127.0.0.1" --max-time 10 "https://$1:$2/"
+    echo " curl=$?"
   done
 done
 ```
 
-- `lk.rt.ru` через все четыре плеча отдаёт сертификат `*.rt.ru` (`verify=0`).
-- `cdn.moskva.live` даёт тот же результат, что старый путь:
-  `curl … --resolve cdn.moskva.live:29445:127.0.0.1 https://cdn.moskva.live:29445/` без `--socks5`.
+Смотреть на `curl=`, а не на `verify=`: при отказе плеча TLS не начинается, и
+curl печатает `verify=0 tls=0.000000`. Живое плечо — это `curl=0` и `tls` больше нуля.
+
+- `lk.rt.ru` через все четыре плеча: `curl=0`, `verify=0` (сертификат `*.rt.ru`).
+- `cdn.moskva.live`: строка совпадает со старым путём, включая `curl=`. Старый путь:
+  та же команда с `--resolve cdn.moskva.live:29445:127.0.0.1 https://cdn.moskva.live:29445/` без `--socks5`.
 - Время: 10 рукопожатий старым путём (`--resolve lk.rt.ru:29443:127.0.0.1`, без
   `--socks5`) и 10 новым (SOCKS 11090). Медиана `tls` нового пути хуже больше чем
   на 50 мс — перевод не делать, искать причину.
@@ -327,6 +331,10 @@ backhaul-monitor -config /etc/vpnbot/backhaul.json -force mtproto=
 - Пробе хватает одной открытой цели: падение одного из двух telemt она не заметит.
 - Выход, пропустивший доставку, держит старый список людей до повтора.
 - Выключение MTProto в базе не останавливает telemt на выходах: остановить руками.
+- Если убрать из базы второе имя FakeTLS, `telemt-alt` остаётся работать со старым
+  списком людей на всех выходах: остановить руками.
+- Рядом с конфигом на выходе лежит пустой файл `telemt.toml.ok`: метка удачного
+  перезапуска. Без неё vpnbot перезапустит telemt при следующей доставке.
 - MTProto и VPN идут на один адрес выхода. Бан адреса переключает оба класса,
   каждый своим решением.
 - Блокировку RuVDS это не лечит.

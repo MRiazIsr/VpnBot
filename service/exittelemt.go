@@ -14,17 +14,25 @@ import (
 // telemtDeliverScript — скрипт для выхода: положить конфиг и перезапустить
 // telemt, только если конфиг изменился. Лишний перезапуск рвёт сессии людей,
 // а vpnbot отдаёт конфиг при каждом своём старте.
+//
+// Файл-метка .ok ставится после удачного перезапуска. Без неё повтор доставки
+// увидел бы на диске уже новый конфиг и не перезапустил бы telemt, который
+// работает со старым списком людей. Выход без пользователя telemt MTProto не
+// обслуживает: секреты туда не пишутся, доставка завершается ошибкой.
 func telemtDeliverScript(path, unit string, toml []byte) string {
 	next := path + ".new"
 	return fmt.Sprintf(`set -e
+id -u telemt >/dev/null
 %[1]s
 chgrp telemt '%[2]s'
 chmod 640 '%[2]s'
-if cmp -s '%[2]s' '%[3]s'; then
+if cmp -s '%[2]s' '%[3]s' && [ -e '%[3]s.ok' ]; then
   rm -f '%[2]s'
 else
+  rm -f '%[3]s.ok'
   mv -f '%[2]s' '%[3]s'
   systemctl restart %[4]s
+  : > '%[3]s.ok'
 fi`, secretFileCmd(next, toml), next, path, unit)
 }
 
@@ -54,6 +62,10 @@ var telemtExitSync = &exitSyncer{push: pushExitTelemt}
 
 // deployExitsTelemt раздаёт конфиги telemt всем удалённым выходам. Ошибка
 // одного выхода не мешает остальным; отставший получит конфиг из pollExits.
+//
+// shortcut: выходы обходятся по очереди и в том же вызове, что добавляет
+// пользователя; недоступный выход задерживает его на 10 с ожидания SSH. При
+// трёх и более выходах — параллельно, как и deployExits.
 func deployExitsTelemt(cfg database.TelemetConfig) error {
 	exits := remoteExits()
 	if len(exits) == 0 {
