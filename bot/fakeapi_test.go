@@ -96,6 +96,8 @@ func defaultAnswer(method string) string {
 		return defaultTrueJSON
 	case "getUpdates":
 		return defaultUpdatesJSON
+	case "sendPhoto": // telebot читает photo из ответа
+		return `{"ok":true,"result":{"message_id":1,"date":0,"chat":{"id":1,"type":"private"},"photo":[{"file_id":"f","file_unique_id":"u","width":1,"height":1}]}}`
 	}
 	return defaultMessageJSON
 }
