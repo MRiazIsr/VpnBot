@@ -36,6 +36,13 @@
   <h1>Проверка связи</h1>
   <p>Страница проверяет, какие адреса открываются в вашей сети. Проверка идёт 1–2 минуты и тратит до 5 МБ трафика.</p>
 
+  <h2 id="net-title">Интернет сейчас</h2>
+  <div class="choices" id="net" role="group" aria-labelledby="net-title">
+    <button type="button" id="net-mobile" aria-pressed="false">Мобильный</button>
+    <button type="button" id="net-wifi" aria-pressed="false">Wi-Fi</button>
+  </div>
+  <p class="warn" id="wifi" role="alert" hidden>Проверка пойдёт по Wi-Fi. Чтобы проверить мобильную сеть, выключите Wi-Fi и выберите «Мобильный».</p>
+
   <h2 id="op-title">Ваш мобильный оператор</h2>
   <div class="choices" id="ops" role="group" aria-labelledby="op-title"></div>
 
@@ -45,8 +52,6 @@
     <button type="button" id="vpn-on" aria-pressed="false">Включён</button>
   </div>
   <p class="muted">Чтобы проверить сеть оператора, выключите VPN. Чтобы проверить сам VPN, включите его.</p>
-
-  <p class="warn" id="wifi" role="alert" hidden>Сейчас включён Wi-Fi. Чтобы проверить мобильную сеть, выключите Wi-Fi и нажмите кнопку.</p>
 
   <button id="go" type="button" disabled>Проверить</button>
   <p id="status" role="status" aria-live="polite"></p>
@@ -69,7 +74,7 @@
 var STALL_MS = 10000, TOTAL_MS = 30000, REACH_MS = 8000;
 var LS = { op: "probe.op", cfg: "probe.targets", queue: "probe.queue" };
 var OPERATORS = ["МТС", "Билайн", "МегаФон", "T2", "Yota", "Другой"];
-var cfg = null, operator = "", vpn = null, busy = false;
+var cfg = null, operator = "", net = "", vpn = null, busy = false;
 
 /*LOGIC_JS*/
 
@@ -216,7 +221,7 @@ function askProfile() {
 }
 
 async function run() {
-  if (busy || !operator || vpn === null) return;
+  if (!canRun()) return;
   busy = true;
   $("go").disabled = true;
   $("result").hidden = true;
@@ -238,8 +243,7 @@ async function runOnce() {
     say("Нет связи с сервером. Откройте эту страницу один раз, когда интернет работает, и повторите.");
     return;
   }
-  var conn = navigator.connection || {};
-  var report = { run_id: nonce() + nonce(), taken_at: Math.floor(Date.now() / 1000), operator: operator, net_type: conn.type || "", profile: "", results: [] };
+  var report = { run_id: nonce() + nonce(), taken_at: Math.floor(Date.now() / 1000), operator: operator, net_type: net, profile: "", results: [] };
 
   // Адрес туннеля из России закрыт: его выкачка доказывает работающий VPN. Обратное
   // неверно — профиль с выходом в России до него не достаёт, — поэтому о VPN ещё и
@@ -297,7 +301,18 @@ function pickVpn(on) {
   enableGo();
 }
 
-function enableGo() { $("go").disabled = busy || !operator || vpn === null; }
+// Сервер отделяет замеры по Wi-Fi по значению "wifi" (summary.go).
+function pickNet(type) {
+  net = type;
+  $("net-wifi").setAttribute("aria-pressed", String(type === "wifi"));
+  $("net-mobile").setAttribute("aria-pressed", String(type === "cellular"));
+  $("wifi").hidden = type !== "wifi";
+  $("op-title").textContent = type === "wifi" ? "Ваш провайдер Wi-Fi" : "Ваш мобильный оператор";
+  enableGo();
+}
+
+function canRun() { return ready({ busy: busy, operator: operator, net: net, vpn: vpn }); }
+function enableGo() { $("go").disabled = !canRun(); }
 
 function drawOperators() {
   var box = $("ops");
@@ -314,19 +329,14 @@ function drawOperators() {
   });
 }
 
-function checkWifi() {
-  var conn = navigator.connection;
-  $("wifi").hidden = !(conn && conn.type === "wifi");
-}
-
 operator = load(LS.op, "");
 drawOperators();
+$("net-mobile").onclick = function () { pickNet("cellular"); };
+$("net-wifi").onclick = function () { pickNet("wifi"); };
 $("vpn-on").onclick = function () { pickVpn(true); };
 $("vpn-off").onclick = function () { pickVpn(false); };
 enableGo();
 $("go").onclick = run;
-checkWifi();
-if (navigator.connection && navigator.connection.addEventListener) navigator.connection.addEventListener("change", checkWifi);
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(function () {});
 flushQueue();
 addEventListener("online", flushQueue);

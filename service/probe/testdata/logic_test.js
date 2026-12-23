@@ -115,4 +115,16 @@ function gate() { let open; const p = new Promise((r) => { open = r; }); return 
     assert.deepStrictEqual(measured, ["ru", "entry"]);
     assert.strictEqual(out.results.length, 2);
   }
+
+  // Кнопка «Проверить» ждёт всех трёх ответов. Без ответа о сети замер с Wi-Fi
+  // попадал в сводку как замер оператора.
+  {
+    const full = { busy: false, operator: "МТС", vpn: false, net: "cellular" };
+    assert.strictEqual(ready(full), true);
+    assert.strictEqual(ready(Object.assign({}, full, { vpn: true, net: "wifi" })), true);
+    assert.strictEqual(ready(Object.assign({}, full, { net: "" })), false, "нет ответа о сети");
+    assert.strictEqual(ready(Object.assign({}, full, { vpn: null })), false, "нет ответа о VPN");
+    assert.strictEqual(ready(Object.assign({}, full, { operator: "" })), false, "нет оператора");
+    assert.strictEqual(ready(Object.assign({}, full, { busy: true })), false, "идёт проверка");
+  }
 })().then(() => console.log("logic ok"), (e) => { console.error(e); process.exit(1); });
