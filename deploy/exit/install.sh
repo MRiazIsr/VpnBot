@@ -14,12 +14,16 @@
 #   4. sing-box-bh-reality — приём Reality-плеча, выпускает только на свой sing-box;
 #   5. пользователь SSH-плеча с PermitOpen строго на свой sing-box;
 #   6. ключ vpnbot для root, только с адресов управляющего сервера;
-#   7. nft: порты sing-box закрыты снаружи.
+#   7. nft: порты sing-box закрыты снаружи;
+#   8. telemt и telemt-alt для MTProto — только если задан TELEMT_PORTS.
 #
 # До запуска положить на сервер два бинарника с Hetzner (сборка sing-box там
 # без метки версии, качать «такой же» неоткуда):
 #   scp root@<hetzner>:/usr/bin/sing-box            root@<выход>:/usr/local/bin/sing-box
 #   scp root@<hetzner>:/usr/local/bin/backhaul-probe root@<выход>:/usr/local/bin/backhaul-probe
+# Для MTProto (TELEMT_PORTS) — ещё telemt той же версии; после копирования
+# сверить sha256sum на обоих серверах:
+#   scp root@<hetzner>:/bin/telemt                   root@<выход>:/bin/telemt
 #
 # Запуск: на выходе, от root.
 #   ./install.sh /etc/backhaul-exit/params.env
@@ -52,6 +56,19 @@ command -v nft >/dev/null || { log "ставим nftables"; apt-get update -qq &
 
 STATE=/etc/backhaul-exit
 install -d -m 0700 "$STATE"
+
+# MTProto: порты telemt на loopback выхода. Пусто — выход MTProto не обслуживает,
+# и скрипт делает то же, что делал до появления этого параметра.
+TELEMT=/bin/telemt
+TELEMT_PORTS="$(tr -s ' ' <<<"${TELEMT_PORTS:-}" | sed 's/^ //; s/ $//')"
+for p in ${TELEMT_PORTS}; do
+  [[ "$p" =~ ^[0-9]+$ ]] || die "TELEMT_PORTS: «$p» — не номер порта"
+done
+if [[ -n "$TELEMT_PORTS" ]]; then
+  [[ -x "$TELEMT" ]] || die "нет $TELEMT — скопируйте бинарник с основного выхода и сверьте sha256sum (см. начало скрипта)"
+fi
+# Что плечам можно открывать на loopback: вход Xray и telemt.
+LOOP_PORTSET="$(tr -s ' ' <<<"${XRAY_HOP_PORT} ${TELEMT_PORTS}" | sed 's/^ //; s/ $//; s/ /, /g')"
 
 # ───────────────────── 0. BBR ─────────────────────
 # Выход отдаёт людям трафик через границу, где есть потери. На cubic тот же
@@ -209,7 +226,7 @@ cat > /etc/sing-box-bh/reality.json.new <<EOF
   "route": {
     "rules": [
       { "ip_cidr": [ "${BACKEND_HOST}/32" ], "outbound": "direct" },
-      { "ip_cidr": [ "127.0.0.1/32" ], "port": [ ${XRAY_HOP_PORT} ], "outbound": "direct" },
+      { "ip_cidr": [ "127.0.0.1/32" ], "port": [ ${LOOP_PORTSET} ], "outbound": "direct" },
       { "action": "reject" }
     ]
   }
@@ -250,6 +267,9 @@ chmod 600 "/var/lib/${SSH_USER}/.ssh/authorized_keys"
 PERMIT="${BACKEND_HOST}:${PROBE_PORT} 127.0.0.1:${XRAY_HOP_PORT}"
 for p in ${BACKEND_PORTS}; do
   PERMIT="${PERMIT} ${BACKEND_HOST}:${p}"
+done
+for p in ${TELEMT_PORTS}; do
+  PERMIT="${PERMIT} 127.0.0.1:${p}"
 done
 install -d /etc/ssh/sshd_config.d
 SSHD_DROPIN=/etc/ssh/sshd_config.d/60-backhaul.conf
@@ -336,8 +356,44 @@ else
   warn "ufw не активен: вход на ${LEG_PORT}/tcp и 22/tcp зависит от фаервола хостера"
 fi
 
+# ───────────────────── 8. telemt (MTProto) ─────────────────────
+# MTProto идёт через relay по тем же плечам, что VPN. На выходе его ждут два
+# telemt: основной и второй (другое имя FakeTLS). Конфиги кладёт vpnbot и сам
+# запускает юниты; без конфига юнит не стартует. Слушают только loopback.
+if [[ -n "$TELEMT_PORTS" ]]; then
+  log "telemt и telemt-alt (конфиги пришлёт vpnbot)"
+  id -u telemt >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin telemt
+  for name in telemt telemt-alt; do
+    install -d -m 0750 -o root -g telemt "/etc/${name}"
+    install -d -m 0755 -o telemt -g telemt "/opt/${name}"
+    cat > "/etc/systemd/system/${name}.service" <<EOF
+[Unit]
+Description=Telemt MTProto на выходе (${name}; конфиг от vpnbot)
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/${name}/telemt.toml
+
+[Service]
+Type=simple
+User=telemt
+Group=telemt
+WorkingDirectory=/opt/${name}
+ExecStart=${TELEMT} /etc/${name}/telemt.toml
+Restart=on-failure
+LimitNOFILE=65536
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  done
+fi
+
 # ───────────────────── запуск ─────────────────────
 systemctl daemon-reload
+if [[ -n "$TELEMT_PORTS" ]]; then
+  systemctl enable telemt.service telemt-alt.service >/dev/null
+fi
 systemctl enable --now vpnbot-exit-guard.service >/dev/null
 systemctl restart vpnbot-exit-guard.service
 systemctl enable --now sing-box.service backhaul-probe.service >/dev/null
@@ -362,6 +418,17 @@ if [[ -n "${RUVDS_IP:-}" ]]; then
   # Reality на своём домене берёт сертификат с российского узла при каждом входе.
   DESC="до RuVDS ${RUVDS_IP}:443 есть связь (нужна профилям с SNI своего сайта)"
   check timeout 6 bash -c "</dev/tcp/${RUVDS_IP}/443"
+fi
+
+if [[ -n "$TELEMT_PORTS" ]]; then
+  if [[ -e /etc/telemt/telemt.toml ]]; then
+    DESC="telemt работает"
+    check systemctl is-active --quiet telemt.service
+    DESC="порты telemt (${TELEMT_PORTS}) слушают только loopback"
+    check bash -c "! ss -tlnH | awk '{print \$4}' | grep -E ':(${TELEMT_PORTS// /|})\$' | grep -qv '^127\.0\.0\.1:'"
+  else
+    log "telemt ждёт конфиг: vpnbot пришлёт его при пересборке или при своём старте"
+  fi
 fi
 
 log "ключ хоста для EXIT<n>_HOST_KEY и для SSH-плеча:"
