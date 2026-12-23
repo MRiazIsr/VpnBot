@@ -215,7 +215,7 @@ func newTestDB(t *testing.T) {
 		t.Fatalf("open sqlite: %v", err)
 	}
 	if err := db.AutoMigrate(&database.User{}, &database.InboundConfig{}, &database.TelemetConfig{},
-		&database.TelemetUser{}, &database.ProbeResult{}); err != nil {
+		&database.TelemetUser{}, &database.ProbeResult{}, &database.TrafficDaily{}); err != nil {
 		t.Fatalf("automigrate: %v", err)
 	}
 	old := database.DB

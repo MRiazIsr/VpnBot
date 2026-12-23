@@ -216,7 +216,8 @@ func registerHandlers(b *tele.Bot) {
 	})
 
 	handleConnect := func(c tele.Context) error {
-		if _, err := activeUser(c.Sender().ID); err != nil {
+		user, err := activeUser(c.Sender().ID)
+		if err != nil {
 			return c.Send(err.Error())
 		}
 
@@ -226,7 +227,7 @@ func registerHandlers(b *tele.Bot) {
 		}
 
 		connectMenu := &tele.ReplyMarkup{}
-		rows := []tele.Row{}
+		rows := miniAppRow(connectMenu, user)
 
 		// Master subscription button
 		btnSub := connectMenu.Data("⭐ Авто-подключение (рекомендуется)", "conn_sub")
@@ -580,7 +581,7 @@ func getStatusMsg(user database.User) (string, *tele.ReplyMarkup) {
 
 	rm := &tele.ReplyMarkup{}
 	btnRefresh := rm.Data("🔄 Обновить", "status_refresh")
-	rm.Inline(rm.Row(btnRefresh))
+	rm.Inline(append(miniAppRow(rm, user), rm.Row(btnRefresh))...)
 
 	return msg, rm
 }

@@ -1,8 +1,8 @@
 # Журнал API в Caddy на Hetzner: блок `log` внутри сайта API в /etc/caddy/Caddyfile.
 #
 # Токен в пути /sub/<токен> и /sub-ruvds/<токен> — учётные данные пользователя,
-# в журнал он попадать не должен. Фильтр заменяет его на REDACTED, остальная
-# строка журнала остаётся как была (JSON).
+# в журнал он попадать не должен, как и личный ключ в /check/<ключ> и /app/<ключ>.
+# Фильтр заменяет их на REDACTED, остальная строка журнала остаётся как была (JSON).
 #
 # Проверено на Caddy 2.6.2 (сервер) и 2.10.2. Применить:
 #   caddy validate --config /etc/caddy/Caddyfile && systemctl reload caddy
@@ -13,7 +13,7 @@ log {
 	format filter {
 		wrap json
 		fields {
-			request>uri regexp "^/(sub|sub-ruvds)/[^/?]+" "/$1/REDACTED"
+			request>uri regexp "^/(sub|sub-ruvds|check|app)/[^/?]+" "/$1/REDACTED"
 		}
 	}
 }

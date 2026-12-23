@@ -5,6 +5,7 @@ import (
 	"os"
 	"vpnbot/api/handlers"
 	"vpnbot/api/middleware"
+	"vpnbot/bot"
 
 	"github.com/gin-gonic/gin"
 )
@@ -133,4 +134,7 @@ func SetupRouter(r *gin.Engine, jwtSecret []byte) {
 
 	// Страница-зонд: замеры из сети пользователя (service/probe)
 	handlers.RegisterProbe(r)
+
+	// Мини-апп бота: страница и данные по подписи Telegram
+	bot.RegisterMiniApp(r)
 }

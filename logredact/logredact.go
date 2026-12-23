@@ -16,9 +16,9 @@ const (
 // Форма токена Telegram: <id>:<35 символов>.
 var tokenShape = regexp.MustCompile(`\d{6,}:[A-Za-z0-9_-]{30,}`)
 
-// Личная часть путей /sub/<токен>, /sub-ruvds/<токен> и /check/<номер>-<подпись>.
+// Личная часть путей /sub/<токен>, /sub-ruvds/<токен> и /check|app/<номер>-<подпись>.
 // То же правило для журнала Caddy — deploy/hetzner/caddy-api-log.snippet.
-var personalPath = regexp.MustCompile(`(/sub/|/sub-ruvds/)[^/?\s"]+|(/check/)\d+-[^/?\s"]+`)
+var personalPath = regexp.MustCompile(`(/sub/|/sub-ruvds/)[^/?\s"]+|(/check/|/app/)\d+-[^/?\s"]+`)
 
 // Redact заменяет на <redacted> каждое вхождение секретов (короче 8 символов
 // игнорируются) и всё, что похоже по форме на токен бота, а личную часть
