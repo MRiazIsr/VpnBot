@@ -287,8 +287,9 @@ func TestMiniApp_ButtonInReplies(t *testing.T) {
 			}
 			button := `"web_app":{"url":"https://www.site.test` + miniPath(user) + `"}`
 			for i, p := range sent {
-				if got := strings.Contains(markup(p), button); got != c.want {
-					t.Errorf("сообщение %d: кнопка %v, ждали %v: %s", i, got, c.want, markup(p))
+				want := c.want && i > 0 // под «Подключиться» кнопки нет: мини-апп живёт в «Меню»
+				if got := strings.Contains(markup(p), button); got != want {
+					t.Errorf("сообщение %d: кнопка %v, ждали %v: %s", i, got, want, markup(p))
 				}
 			}
 		})
@@ -301,5 +302,99 @@ func TestMiniApp_NoButtonWithShortSecret(t *testing.T) {
 	t.Setenv("JWT_SECRET", "short")
 	if u := miniAppURL(user); u != "" {
 		t.Errorf("адрес выдан: %s", u)
+	}
+}
+
+// menuButtons — последняя кнопка «Меню», поставленная каждому чату: адрес
+// мини-аппа или тип кнопки.
+func menuButtons(f *fakeAPI) map[string]string {
+	out := map[string]string{}
+	for _, p := range f.params("setChatMenuButton") {
+		mb := p["menu_button"].(map[string]any)
+		v := fmt.Sprint(mb["type"])
+		if app, ok := mb["web_app"].(map[string]any); ok && v == "web_app" {
+			v = fmt.Sprint(app["url"])
+		}
+		out[fmt.Sprint(p["chat_id"])] = v
+	}
+	return out
+}
+
+func sameMenu(t *testing.T, got, want map[string]string) {
+	t.Helper()
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("кнопки «Меню» %v, ждали %v", got, want)
+	}
+}
+
+// При старте бота «Меню» открывает мини-апп тем, у кого есть доступ. Остальным, а
+// после выключения мини-аппа всем, возвращается список команд.
+func TestMenuButton_SyncOnStart(t *testing.T) {
+	_, user := newMiniApp(t, "active")
+	addUser(t, 12, "banned")
+	addUser(t, 13, "active")
+	database.DB.Where("telegram_id = 13").Delete(&database.User{})
+	addUser(t, 14, "expired") // удалён, затем одобрен заново под другим именем
+	database.DB.Where("telegram_id = 14").Delete(&database.User{})
+	addUser(t, 14, "active")
+	addUser(t, 0, "active") // заведён в панели, Telegram не привязан
+	var again database.User
+	database.DB.Where("telegram_id = 14").First(&again)
+
+	f := newFakeAPI(t)
+	b := newTestBot(t, f)
+	syncMenuButtons(b)
+	sameMenu(t, menuButtons(f), map[string]string{
+		"11": "https://www.site.test" + miniPath(user),
+		"12": "default",
+		"13": "default",
+		"14": "https://www.site.test" + miniPath(again),
+	})
+
+	t.Setenv("MINIAPP_HOST", "")
+	syncMenuButtons(b)
+	sameMenu(t, menuButtons(f), map[string]string{"11": "default", "12": "default", "13": "default", "14": "default"})
+}
+
+// /start чинит кнопку сразу: доступ вернули или закрыли из панели без перезапуска бота.
+func TestMenuButton_StartRefreshes(t *testing.T) {
+	_, user := newMiniApp(t, "active")
+	f := newFakeAPI(t)
+	b := newTestBot(t, f)
+	registerHandlers(b)
+
+	b.ProcessUpdate(textUpdate(11, "/start"))
+	b.ProcessUpdate(textUpdate(99, "/start")) // не зарегистрирован
+	sameMenu(t, menuButtons(f), map[string]string{"11": "https://www.site.test" + miniPath(user)})
+
+	database.DB.Model(&user).Update("status", "banned")
+	b.ProcessUpdate(textUpdate(11, "/start"))
+	sameMenu(t, menuButtons(f), map[string]string{"11": "default"})
+}
+
+func TestMenuButton_ApprovedUserGetsMiniApp(t *testing.T) {
+	newMiniApp(t, "active")
+	setAdmin(t, 1)
+	stubApply(t)
+	f := newFakeAPI(t)
+	b := newTestBot(t, f)
+	registerHandlers(b)
+	b.ProcessUpdate(callbackUpdate(1, "approve|777"))
+	eventually(t, func() bool { return strings.HasPrefix(menuButtons(f)["777"], "https://www.site.test/app/") })
+}
+
+// Кнопка — удобство: отказ Telegram не должен оставить человека без ответа.
+func TestMenuButton_FailureDoesNotBreakStart(t *testing.T) {
+	newMiniApp(t, "active")
+	captureLog(t)
+	f := newFakeAPI(t)
+	f.on("setChatMenuButton", func(map[string]any) (int, string) {
+		return 400, `{"ok":false,"error_code":400,"description":"Bad Request: BUTTON_URL_INVALID"}`
+	})
+	b := newTestBot(t, f)
+	registerHandlers(b)
+	b.ProcessUpdate(textUpdate(11, "/start"))
+	if got := f.texts(11); len(got) != 1 || !strings.Contains(got[0], "Выберите действие") {
+		t.Errorf("ответ на /start: %q", got)
 	}
 }

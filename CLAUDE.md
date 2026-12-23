@@ -122,7 +122,7 @@ Note: these are relevant only if `vpnbot` binary runs on that host. Currently `v
 
 ### Bot mini app (optional)
 
-- `MINIAPP_HOST` — site host on RuVDS that proxies `/app/<key>/` (`docs/miniapp-runbook.md`). Empty = the routes answer 404 and the bot shows no button. The "add to Happ" step also needs `SUBSCRIPTION_HOST`
+- `MINIAPP_HOST` — site host on RuVDS that proxies `/app/<key>/` (`docs/miniapp-runbook.md`). Empty = the routes answer 404, the bot shows no button and resets the Telegram menu button to the command list at start. The "add to Happ" step also needs `SUBSCRIPTION_HOST`
 
 ### Probe page (optional)
 
@@ -177,7 +177,7 @@ Route rule order is fixed by `routeRules()` (`service/localblock.go`) for both s
 - Public: `GET /sub/:token` (Hetzner-направленная, backward compat) — `GET /sub-ruvds/:token` (RuVDS-направленная)
 - Public: `GET /sub/:token?wl=1` — отдельная ссылка «белый список»: JSON-массив готовых конфигов Xray (сейчас канал XDNS) для Happ. В боте не показывается, скрытые (`Hidden`) входы xdns в неё попадают; через сайт: `/subscription/<токен>?wl=1`
 - Public probe page: `GET /check/:key/`, `/check/:key/sw.js`, `/check/:key/targets`, `POST /check/:key/report`, `GET /check/blob.bin` (256 KB download target). A wrong key, a non-active user or an empty `PROBE_HOST` gives 404. A channel counts as alive only after 200 KB (`probe.MinBytes`)
-- Bot mini app (`bot/miniapp.go`, page `bot/miniapp/index.html`): `GET /app/:key/`, `POST /app/:key/data`. The key (same as the probe key) only hides the section; data needs Telegram `initData` in the body, signed with `BOT_TOKEN`, not older than an hour and belonging to the owner of the key. The page loads nothing from outside, `telegram-web-app.js` included: telegram.org may be closed from Russia. Opened in a browser with `#add=<subscription token>`, the same page launches Happ
+- Bot mini app (`bot/miniapp.go`, page `bot/miniapp/index.html`), opened by the per-chat Telegram menu button (`setMenuButton()`) and from the status reply: `GET /app/:key/`, `POST /app/:key/data`. The key (same as the probe key) only hides the section; data needs Telegram `initData` in the body, signed with `BOT_TOKEN`, not older than an hour and belonging to the owner of the key. The page loads nothing from outside, `telegram-web-app.js` included: telegram.org may be closed from Russia. Opened in a browser with `#add=<subscription token>`, the same page launches Happ
 - Auth: `POST /api/login` → JWT
 - Protected: `/api/users/*`, `/api/inbounds/*`, `/api/inbounds/validate-sni`, `/api/stats`, `POST /api/reload`
 - Probes: `GET /api/probes?days=7` — per-operator summary; the same summary in the bot: `/probes` (admin only). Users get their link with `/check`

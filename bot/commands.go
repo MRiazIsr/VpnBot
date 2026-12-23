@@ -6,8 +6,8 @@ import (
 	tele "gopkg.in/telebot.v3"
 )
 
-// setupCommands заполняет кнопку «Меню» Telegram. Она видна всегда, даже когда
-// нижняя клавиатура потерялась (новый телефон, очищенный чат).
+// setupCommands задаёт список команд. Он открывается кнопкой «Меню», а если её
+// занял мини-апп (setMenuButton) — набором «/».
 func setupCommands(b *tele.Bot) {
 	cmds := []tele.Command{
 		{Text: "connect", Description: "🔑 Подключиться"},
