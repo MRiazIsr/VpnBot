@@ -979,8 +979,14 @@ func GenerateXDNSClientConfig(ib database.InboundConfig, user database.User) str
 	if host == "" || ib.XDNSEncryption == "" || user.UUID == "" {
 		return ""
 	}
+	name := ib.DisplayName
+	if name == "" {
+		name = ib.Tag
+	}
 	cfg := map[string]any{
-		"log": map[string]any{"loglevel": "warning"},
+		// remarks — имя профиля в Happ и v2rayNG; ядро Xray поле не читает.
+		"remarks": name,
+		"log":     map[string]any{"loglevel": "warning"},
 		"dns": map[string]any{
 			"tag": "dns-internal", "queryStrategy": "UseIPv4",
 			// Ответ через туннель идёт секунды: штатных 4 с мало.

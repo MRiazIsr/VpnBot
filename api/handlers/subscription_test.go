@@ -1,9 +1,40 @@
 package handlers
 
 import (
+	"encoding/json"
 	"testing"
 	"vpnbot/database"
 )
+
+// Ссылка «белый список» (/sub/<токен>?wl=1) отдаёт готовые конфиги Xray для
+// сетей с белыми списками. Скрытый вход в неё попадает: ссылку в боте не
+// показывают, её выдают вручную для проверок.
+func TestWhitelistConfigs(t *testing.T) {
+	user := database.User{UUID: "550e8400-e29b-41d4-a716-446655440000"}
+	xdns := database.InboundConfig{Tag: "XDNS", DisplayName: "XDNS (Happ)", Protocol: "xdns", ListenPort: 53, Hidden: true,
+		XDNSDomain: "t.edgn.net", XDNSResolvers: "https://77.88.8.8/dns-query#common.dot.dns.yandex.net", XDNSEncryption: "enc"}
+	noKeys := xdns
+	noKeys.XDNSEncryption = "" // setup ещё не делали
+	got := whitelistConfigs([]database.InboundConfig{
+		{Tag: "DE-TCP", Protocol: "vless"}, xdns, noKeys,
+	}, user)
+	if len(got) != 1 {
+		t.Fatalf("want 1 config (xdns with keys), got %d", len(got))
+	}
+	var cfg struct {
+		Remarks   string `json:"remarks"`
+		Outbounds []struct {
+			Protocol string `json:"protocol"`
+		} `json:"outbounds"`
+	}
+	if err := json.Unmarshal(got[0], &cfg); err != nil {
+		t.Fatalf("not JSON: %v", err)
+	}
+	// Имя профиля в Happ берётся из remarks.
+	if cfg.Remarks != "XDNS (Happ)" || len(cfg.Outbounds) == 0 || cfg.Outbounds[0].Protocol != "vless" {
+		t.Fatalf("config = %+v", cfg)
+	}
+}
 
 func TestInSubscription(t *testing.T) {
 	cases := []struct {

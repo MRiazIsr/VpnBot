@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -41,6 +42,22 @@ func subscriptionUserinfo(user database.User, upload int64) string {
 	return fmt.Sprintf("upload=%d; download=%d; total=%d", upload, download, user.TrafficLimit)
 }
 
+// whitelistConfigs — содержимое ссылки «белый список»: готовые конфиги Xray
+// для сетей, где открыты только адреса из белого списка (сейчас — канал XDNS).
+// Hidden не смотрим: ссылку нигде не показывают, её выдают вручную.
+func whitelistConfigs(inbounds []database.InboundConfig, user database.User) []json.RawMessage {
+	out := []json.RawMessage{}
+	for _, ib := range inbounds {
+		if ib.Protocol != "xdns" {
+			continue
+		}
+		if cfg := service.GenerateXDNSClientConfig(ib, user); cfg != "" {
+			out = append(out, json.RawMessage(cfg))
+		}
+	}
+	return out
+}
+
 func GetSubscription() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		token := c.Param("token")
@@ -64,6 +81,16 @@ func GetSubscription() gin.HandlerFunc {
 
 		var inbounds []database.InboundConfig
 		database.DB.Where("enabled = ?", true).Order("sort_order").Find(&inbounds)
+
+		// /sub/<токен>?wl=1 — отдельная ссылка «белый список»: массив JSON-конфигов
+		// Xray (такую подписку понимает Happ). Тот же путь, поэтому nginx сайта и
+		// вырезание токена из журналов работают без правок.
+		if c.Query("wl") != "" {
+			c.Header("Profile-Update-Interval", "6")
+			c.Header("Profile-Title", "base64:"+base64.StdEncoding.EncodeToString([]byte("Белый список")))
+			c.JSON(200, whitelistConfigs(inbounds, user))
+			return
+		}
 
 		links := []string{}
 		for _, ib := range inbounds {
