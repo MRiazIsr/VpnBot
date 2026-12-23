@@ -73,13 +73,12 @@ func UpdateUserLimit() gin.HandlerFunc {
 			return
 		}
 
-		user.TrafficLimit = input.Limit
-		revived := user.Status == "expired" && (user.TrafficLimit == 0 || user.TrafficUsed < user.TrafficLimit)
-		if revived {
-			user.Status = "active"
-		}
 		// Сначала база: генераторы конфигов читают активных пользователей из неё.
-		database.DB.Save(&user)
+		revived, err := service.SetUserLimit(&user, input.Limit)
+		if err != nil {
+			c.JSON(500, gin.H{"error": "not saved"})
+			return
+		}
 		if revived {
 			service.GenerateAndReload()
 			service.SyncTelemetUsers()

@@ -2,6 +2,7 @@ package bot
 
 import (
 	"errors"
+	"fmt"
 	"log"
 	"sync"
 	"time"
@@ -17,9 +18,38 @@ const (
 	broadcastAttempts = 3
 )
 
-// messenger — то, что нужно рассылке от бота; ему удовлетворяет *tele.Bot.
-type messenger interface {
-	Send(to tele.Recipient, what interface{}, opts ...interface{}) (*tele.Message, error)
+// post — сообщение рассылки: текст и картинки, уже загруженные в Telegram (file_id).
+type post struct {
+	text   string
+	photos []string
+}
+
+func (p post) send(b *tele.Bot, to tele.Recipient) error {
+	photos := make([]*tele.Photo, len(p.photos)) // новые на каждую отправку: telebot их меняет
+	for i, id := range p.photos {
+		photos[i] = &tele.Photo{File: tele.File{FileID: id}}
+	}
+	return sendPost(b, to, p.text, photos)
+}
+
+// sendPost отправляет текст, картинку с подписью или альбом. После отправки в
+// photos лежат file_id: по ним те же картинки уходят остальным без загрузки.
+func sendPost(b *tele.Bot, to tele.Recipient, text string, photos []*tele.Photo) error {
+	if len(photos) == 0 {
+		_, err := b.Send(to, text)
+		return err
+	}
+	photos[0].Caption = text
+	if len(photos) == 1 {
+		_, err := b.Send(to, photos[0])
+		return err
+	}
+	album := make(tele.Album, len(photos))
+	for i, p := range photos {
+		album[i] = p
+	}
+	_, err := b.SendAlbum(to, album)
+	return err
 }
 
 // broadcastRecipients — telegram_id действующих пользователей по возрастанию id.
@@ -31,15 +61,15 @@ func broadcastRecipients() []int64 {
 	return ids
 }
 
-// sendToAll шлёт text каждому из ids с паузой после каждого получателя.
+// sendToAll шлёт p каждому из ids с паузой после каждого получателя.
 // На 429 ждёт сколько просит Telegram и повторяет (всего не больше
 // broadcastAttempts попыток); любая другая ошибка — получатель в failed.
-func sendToAll(m messenger, ids []int64, text string, sleep func(time.Duration)) (sent, failed int) {
+func sendToAll(b *tele.Bot, ids []int64, p post, sleep func(time.Duration)) (sent, failed int) {
 	for _, id := range ids {
 		ok := false
 		var lastErr error
 		for attempt := 1; attempt <= broadcastAttempts; attempt++ {
-			_, err := m.Send(&tele.User{ID: id}, text)
+			err := p.send(b, &tele.User{ID: id})
 			if err == nil {
 				ok = true
 				break
@@ -92,4 +122,16 @@ func (br *broadcaster) start(run func()) bool {
 		run()
 	}()
 	return true
+}
+
+// launch запускает рассылку всем действующим, итог присылает админу в чат.
+// started == false — предыдущая ещё идёт.
+func (br *broadcaster) launch(b *tele.Bot, p post) (recipients int, started bool) {
+	ids, admin := broadcastRecipients(), &tele.User{ID: AdminID}
+	return len(ids), br.start(func() {
+		sent, failed := sendToAll(b, ids, p, time.Sleep)
+		if _, err := b.Send(admin, fmt.Sprintf("📨 Рассылка завершена.\n✅ Отправлено: %d\n❌ Ошибок: %d", sent, failed)); err != nil {
+			log.Printf("bot: broadcast report failed: %v", err)
+		}
+	})
 }

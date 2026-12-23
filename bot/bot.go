@@ -68,6 +68,7 @@ func registerHandlers(b *tele.Bot) {
 
 	// Медленные перегенерации настроек идут в фоне, а не в обработчике нажатия.
 	apply := newApplier(func() error { return applyFull() }, func() error { return applyTelemt() })
+	adminPanel.Store(&miniAdmin{bot: b, br: br, apply: apply})
 
 	// --- Menus ---
 
@@ -468,19 +469,11 @@ func registerHandlers(b *tele.Bot) {
 			return c.Send("Использование: `/broadcast <текст сообщения>`", tele.ModeMarkdown)
 		}
 
-		ids := broadcastRecipients()
-		adminID := c.Sender().ID
-		started := br.start(func() {
-			sent, failed := sendToAll(b, ids, text, time.Sleep)
-			if _, err := b.Send(&tele.User{ID: adminID},
-				fmt.Sprintf("📨 Рассылка завершена.\n✅ Отправлено: %d\n❌ Ошибок: %d", sent, failed)); err != nil {
-				log.Printf("bot: broadcast report failed: %v", err)
-			}
-		})
+		recipients, started := br.launch(b, post{text: text})
 		if !started {
 			return c.Send("⏳ Рассылка уже идёт, дождитесь отчёта.")
 		}
-		return c.Send(fmt.Sprintf("📨 Рассылка запущена, получателей: %d. Отчёт пришлю по окончании.", len(ids)))
+		return c.Send(fmt.Sprintf("📨 Рассылка запущена, получателей: %d. Отчёт пришлю по окончании.", recipients))
 	})
 
 }

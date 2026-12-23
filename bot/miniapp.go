@@ -58,6 +58,8 @@ type miniAppData struct {
 	WLAdd   string `json:"wl_add"`
 	Calls   string `json:"calls"`
 	CallsQR []byte `json:"calls_qr"`
+	// Готовые тексты рассылки. Есть только у админа: по ним страница показывает админку.
+	Admin []miniAdminTemplate `json:"admin,omitempty"`
 }
 
 // miniAppURL — личный адрес страницы; пусто, если мини-апп выключен. Ключ тот же,
@@ -111,6 +113,12 @@ func RegisterMiniApp(r *gin.Engine) {
 	g := r.Group("/app/:key", miniAppGate)
 	g.GET("/", miniAppIndex)
 	g.POST("/data", miniAppDataHandler)
+	g.POST("/admin", miniAdminHandler)
+}
+
+func miniAppNotFound(c *gin.Context) {
+	c.String(http.StatusNotFound, "Not found")
+	c.Abort()
 }
 
 // miniAppGate отвечает 404, как будто раздела нет, на всё, кроме ключа живого
@@ -119,8 +127,7 @@ func miniAppGate(c *gin.Context) {
 	id, ok := probe.ParseKey(probe.EnvSecret(), c.Param("key"))
 	var user database.User
 	if os.Getenv("MINIAPP_HOST") == "" || !ok || database.DB.First(&user, id).Error != nil {
-		c.String(http.StatusNotFound, "Not found")
-		c.Abort()
+		miniAppNotFound(c)
 		return
 	}
 	c.Set("miniAppUser", user)
@@ -135,7 +142,7 @@ func miniAppIndex(c *gin.Context) {
 	}
 	baseJS, _ := json.Marshal(base) // json экранирует и </script>
 	c.Header("Cache-Control", "no-cache")
-	c.Header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'")
+	c.Header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'")
 	c.Data(http.StatusOK, "text/html; charset=utf-8", bytes.Replace(miniAppPage, []byte("/*SUB_BASE*/"), baseJS, 1))
 }
 
@@ -154,6 +161,9 @@ func miniAppDataHandler(c *gin.Context) {
 func collectMiniApp(user database.User) miniAppData {
 	month := service.UserMonthTraffic(user.ID, service.CurrentMonth())
 	d := miniAppData{Month: month.Up + month.Down, Used: user.TrafficUsed, Limit: user.TrafficLimit}
+	if user.TelegramID == AdminID {
+		d.Admin = miniAdminTemplates
+	}
 	if _, err := activeUser(user.TelegramID); err != nil {
 		d.Note = err.Error()
 		return d
