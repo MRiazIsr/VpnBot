@@ -30,8 +30,9 @@ const (
 // в минуту подбор не успевает за срок жизни кода.
 var appLoginFails = dispatcher.NewFailCap(appLoginMaxFails, time.Minute)
 
-// Пределы на запись в базу. Без них один человек с ключом устройства запросами в
-// цикле занимает базу, и учёт трафика (service/traffic.go) теряет свои записи.
+// Пределы на запись в базу. SQLite пускает одного писателя: без пределов один
+// человек с ключом устройства запросами в цикле занимает базу и задерживает
+// остальных, в том числе учёт трафика (service/traffic.go).
 var (
 	appLogCap     = dispatcher.NewKeyCap(appPerHour, time.Hour) // по человеку
 	appCodeCap    = dispatcher.NewKeyCap(appPerHour, time.Hour) // по человеку
