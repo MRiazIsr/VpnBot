@@ -27,8 +27,8 @@
   .top { border-bottom: 1px solid var(--line); padding-bottom: .75rem; margin-bottom: .75rem; }
   .top .row { flex-wrap: wrap; gap: .6rem; font-weight: 600; }
   .top .acts { flex: 1 0 100%; }
-  .top .acts button { flex: 1 1 0; font-weight: 400; }
-  .top .acts button:last-child { flex: 0 0 3.6rem; }
+  .top .acts button { flex: 1 1 0; min-width: auto; padding-inline: .35rem; font-weight: 400; } /* три кнопки помещаются и на 320 px */
+  .top .acts button:last-child { flex: 0 1 3.6rem; }
   .top .panel { padding-bottom: 0; }
   .top .panel:not([hidden]) { padding-top: .75rem; }
   .top .row ~ .row { margin-top: 1rem; }
@@ -60,6 +60,7 @@
   #devices button { padding: .35rem 0; font-size: .85rem; }
   #store.pair { flex: 1 0 100%; }
   #store.pair button { flex: 1; }
+  #calls-store button { flex: 1 1 0; }
   progress { appearance: none; -webkit-appearance: none; display: block; width: 100%; height: 8px; margin-top: .5rem; border: 0; border-radius: 4px; overflow: hidden; background: var(--line); }
   progress::-webkit-progress-bar { background: var(--line); }
   progress::-webkit-progress-value { background: var(--accent); }
@@ -102,6 +103,7 @@
     <h2>Серверы</h2>
     <div class="top" id="sub" hidden></div>
     <div class="top" id="wl" hidden></div>
+    <div class="row" id="calls-app" hidden><span>Приложение Ghostlane</span><span class="acts" id="calls-store"></span></div>
     <details id="more" hidden>
       <summary id="more-title"></summary>
       <p class="muted">Если один не работает, возьмите другой. Ссылка подходит и для других приложений.</p>
@@ -149,6 +151,15 @@ const DEVICES = {
   Android: [['Google Play', 'https://play.google.com/store/apps/details?id=com.happproxy']],
   Windows: [['Скачать', 'https://github.com/Happ-proxy/happ-desktop/releases/latest/download/setup-Happ.x64.exe']],
   Mac: [['Скачать', 'https://github.com/Happ-proxy/happ-desktop/releases/latest/download/Happ.macOS.universal.dmg']],
+};
+// Ссылки из README проекта ghostlane-project/ghostlane, 24.12.2026.
+// В App Store есть чужое приложение с тем же именем: искать по названию нельзя.
+const CALLS_APP = {
+  iPhone: [['App Store', 'https://apps.apple.com/app/id6795355210']],
+  Android: [['Google Play', 'https://play.google.com/store/apps/details?id=org.proofkit.app']],
+  Windows: [['Скачать для Windows', 'https://github.com/ghostlane-project/ghostlane/releases/latest/download/Ghostlane-win-x64.exe']],
+  Mac: [['Mac на Apple M', 'https://github.com/ghostlane-project/ghostlane/releases/latest/download/Ghostlane-mac-arm64.dmg'],
+        ['Mac на Intel', 'https://github.com/ghostlane-project/ghostlane/releases/latest/download/Ghostlane-mac-x64.dmg']],
 };
 
 // Свой мостик к Telegram: официальный скрипт лежит на telegram.org, а он из
@@ -262,7 +273,8 @@ function size(bytes) {
 function pickDevice(name) {
   for (const b of $('devices').children) b.setAttribute('aria-pressed', String(b.textContent === name));
   $('store').classList.toggle('pair', DEVICES[name].length > 1);
-  $('store').replaceChildren(...DEVICES[name].map(([text, url]) => button(text, () => openLink(url))));
+  for (const [id, apps] of [['store', DEVICES], ['calls-store', CALLS_APP]])
+    $(id).replaceChildren(...apps[name].map(([text, url]) => button(text, () => openLink(url))));
 }
 
 function thisDevice() {
@@ -304,8 +316,12 @@ function show(d) {
     'Все серверы одной ссылкой, список обновляется сам. Подходит и для других приложений.');
   if (d.wl) linkRow($('wl'), 'Белый список, проверка', d.wl, d.wl_qr, d.wl_add,
     'Запас на дни, когда открываются только российские сайты. Медленно, только для Happ. Добавьте заранее: при ограничении эта страница не откроется.');
-  if (d.calls) linkRow($('wl'), 'Белый список через звонки, проверка', d.calls, d.calls_qr, '',
-    'Такой же запас для приложения Ghostlane.');
+  if (d.calls) {
+    linkRow($('wl'), 'Белый список через звонки, проверка', d.calls, d.calls_qr, '',
+      'Такой же запас, но для приложения Ghostlane. Поставьте его и добавьте ссылку заранее.');
+    $('wl').append($('calls-app'));
+    $('calls-app').hidden = false;
+  }
   $('sub').hidden = !d.sub;
   $('wl').hidden = !d.wl && !d.calls;
 
