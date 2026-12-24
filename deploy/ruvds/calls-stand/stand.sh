@@ -307,8 +307,11 @@ check_stand() {
 link_stand() {
   load_params
   # Формат docs/uri.ru.md проекта: olcrtc://<сервис>?<транспорт>@<комната>#<ключ>$<подпись>
+  # Подпись приложения показывают человеку как имя сервера: у каждого сервиса своя.
+  local label="$PROVIDER"
+  case "$PROVIDER" in mtslink) label=MTS-Link ;; salutejazz) label=SaluteJazz ;; esac
   # shellcheck disable=SC2016
-  printf 'olcrtc://%s?%s@%s#%s$MRVPN-stand\n' "$PROVIDER" "$TRANSPORT" "$ROOM" "$KEY"
+  printf 'olcrtc://%s?%s@%s#%s$%s\n' "$PROVIDER" "$TRANSPORT" "$ROOM" "$KEY" "$label"
 }
 
 remove_stand() {
