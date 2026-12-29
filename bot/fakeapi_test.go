@@ -216,7 +216,7 @@ func newTestDB(t *testing.T) {
 	}
 	if err := db.AutoMigrate(&database.User{}, &database.InboundConfig{}, &database.TelemetConfig{},
 		&database.TelemetUser{}, &database.ProbeResult{}, &database.TrafficDaily{},
-		&database.AppDevice{}, &database.AppLoginCode{}); err != nil {
+		&database.AppDevice{}, &database.AppLoginCode{}, &database.AppRelease{}); err != nil {
 		t.Fatalf("automigrate: %v", err)
 	}
 	old := database.DB

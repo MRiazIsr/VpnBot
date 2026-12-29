@@ -26,6 +26,7 @@ const appButtonText = "📲 Вход в приложение"
 func registerAppHandlers(b *tele.Bot) {
 	b.Handle("/app", sendAppCode)
 	b.Handle(appButtonText, sendAppCode)
+	registerAppFileHandlers(b)
 }
 
 // appReady — раздел приложения включён. Та же проверка, что у адресов /app/v1:
@@ -53,5 +54,9 @@ func sendAppCode(c tele.Context) error {
 	}
 	// Моноширинный текст Telegram копирует одним нажатием, поэтому код без дефиса
 	// и один в теге. В коде только знаки алфавита: экранировать для HTML нечего.
-	return c.Send("Код для входа в приложение:\n<code>"+code+"</code>\nНажмите на код, чтобы скопировать. Действует 7 дней, сработает один раз.", tele.ModeHTML)
+	opts := []any{tele.ModeHTML}
+	if rm := appFileMarkup(); rm != nil { // человеку без приложения один код не поможет
+		opts = append(opts, rm)
+	}
+	return c.Send("Код для входа в приложение:\n<code>"+code+"</code>\nНажмите на код, чтобы скопировать. Действует 7 дней, сработает один раз.", opts...)
 }
