@@ -6,6 +6,7 @@ import (
 	"regexp"
 
 	"vpnbot/database"
+	"vpnbot/service/dispatcher"
 
 	tele "gopkg.in/telebot.v3"
 )
@@ -48,16 +49,9 @@ func receiveAppFile(c tele.Context) error {
 		rel.FileName, rel.Version, formatBytes(rel.Size), appFileButton))
 }
 
-// latestAppRelease — файл, который бот раздаёт сейчас.
-func latestAppRelease() (database.AppRelease, bool) {
-	var rel database.AppRelease
-	err := database.DB.Order("id DESC").First(&rel).Error
-	return rel, err == nil
-}
-
 // appFileMarkup — кнопка скачивания под кодом входа; nil, пока файла нет.
 func appFileMarkup() *tele.ReplyMarkup {
-	if _, ok := latestAppRelease(); !ok {
+	if _, ok := dispatcher.LatestRelease(database.DB); !ok {
 		return nil
 	}
 	rm := &tele.ReplyMarkup{}
@@ -72,7 +66,7 @@ func sendAppFile(c tele.Context) error {
 	if _, err := activeUser(c.Sender().ID); err != nil {
 		return c.Send(err.Error())
 	}
-	rel, ok := latestAppRelease()
+	rel, ok := dispatcher.LatestRelease(database.DB)
 	if !ok {
 		return c.Send("Файл приложения пока не загружен.")
 	}

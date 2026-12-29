@@ -146,3 +146,12 @@ func TestBuildConfig_PathURLFallsBackToSite(t *testing.T) {
 		t.Errorf("целей %d, ждали 2", len(cfg.Probe.Targets))
 	}
 }
+
+// Суточный предел проверок путей приходит с сервера: его меняют без новой версии приложения.
+func TestBuildConfig_CheckBudget(t *testing.T) {
+	cfg := BuildConfig(database.User{Status: "active"}, 1, nil, nil, probe.Config{}, testTargets, testSettings)
+	raw, _ := json.Marshal(cfg)
+	if !strings.Contains(string(raw), `"check_budget_bytes":15000000`) {
+		t.Errorf("нет предела проверок путей: %s", raw)
+	}
+}

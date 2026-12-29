@@ -39,7 +39,7 @@ func newAppEnv(t *testing.T) (*gin.Engine, database.User) {
 	t.Setenv("APP_HOSTS", "https://www.site.test")
 	t.Setenv("SUPPORT_URL", "https://t.me/support")
 	t.Setenv("SERVER_IP", "192.0.2.10")
-	if err := database.DB.AutoMigrate(&database.AppDevice{}, &database.AppLoginCode{}, &database.AppLog{}); err != nil {
+	if err := database.DB.AutoMigrate(&database.AppDevice{}, &database.AppLoginCode{}, &database.AppLog{}, &database.AppRelease{}); err != nil {
 		t.Fatal(err)
 	}
 	database.DB.Create(&database.InboundConfig{Tag: "DE-TCP", DisplayName: "DE-TCP", Protocol: "vless", ListenPort: 2051,
@@ -560,5 +560,24 @@ func TestApp_DBFailureIs500(t *testing.T) {
 	}
 	for _, p := range appPaths[1:] {
 		appErrorIs(t, appDo(r, p[0], p[1], key, "{}"), http.StatusInternalServerError, "internal")
+	}
+}
+
+// Номер последней версии приложения берётся из файла, который админ прислал боту:
+// по нему приложение говорит человеку, что вышла новая версия.
+func TestApp_UpdateVersionInConfig(t *testing.T) {
+	r, user := newAppEnv(t)
+	key := appSignIn(t, r, user.ID, appDevA)
+
+	got := appJSONBody(t, appDo(r, "GET", "/app/v1/config", key, ""))
+	if upd, _ := got["update"].(map[string]any); upd == nil || upd["version"] != "" {
+		t.Fatalf("файла нет, ждали пустой update.version: %v", got["update"])
+	}
+
+	database.DB.Create(&database.AppRelease{FileID: "F1", FileName: "MRVPN_0.1.1_arm64-v8a.apk", Version: "0.1.1"})
+	database.DB.Create(&database.AppRelease{FileID: "F2", FileName: "MRVPN_0.1.2_arm64-v8a.apk", Version: "0.1.2"})
+	got = appJSONBody(t, appDo(r, "GET", "/app/v1/config", key, ""))
+	if upd, _ := got["update"].(map[string]any); upd == nil || upd["version"] != "0.1.2" {
+		t.Errorf("update = %v, ждали версию 0.1.2", got["update"])
 	}
 }

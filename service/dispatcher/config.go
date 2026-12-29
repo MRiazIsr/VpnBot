@@ -14,8 +14,10 @@ const (
 	refreshSeconds  = 6 * 60 * 60 // как часто приложение перечитывает настройки
 	probePauseMs    = 2000        // пауза между целями: частые рукопожатия к одному SNI дают заморозку
 	taskBudgetBytes = 2_000_000   // расход на пробы с сервера за сутки
-	holdSeconds     = 300         // не уходить с нового пути раньше
-	retrySeconds    = 300         // повтор, когда живых путей нет
+	// Суточный расход приложения на проверку своих путей; считается только в мобильной сети.
+	checkBudgetBytes = 15_000_000
+	holdSeconds      = 300 // не уходить с нового пути раньше
+	retrySeconds     = 300 // повтор, когда живых путей нет
 
 	// minSecretLen — как у ключей зонда и JWT: с более коротким секретом хеши
 	// кодов и ключей подбираются.
@@ -61,13 +63,21 @@ type Account struct {
 }
 
 type ProbePlan struct {
-	Targets         []probe.Target `json:"targets"`           // без цели вида tunnel
-	PathURL         string         `json:"path_url"`          // что качать через каждый путь
-	MinBytes        int64          `json:"min_bytes"`         // сколько выкачать, чтобы путь считался живым
-	PauseMs         int            `json:"pause_ms"`          // пауза между целями
-	TaskBudgetBytes int64          `json:"task_budget_bytes"` // расход на пробы с сервера в сутки
-	HoldSeconds     int            `json:"hold_seconds"`      // не уходить с нового пути раньше
-	RetrySeconds    int            `json:"retry_seconds"`     // повтор, когда живых путей нет
+	Targets          []probe.Target `json:"targets"`            // без цели вида tunnel
+	PathURL          string         `json:"path_url"`           // что качать через каждый путь
+	MinBytes         int64          `json:"min_bytes"`          // сколько выкачать, чтобы путь считался живым
+	PauseMs          int            `json:"pause_ms"`           // пауза между целями
+	TaskBudgetBytes  int64          `json:"task_budget_bytes"`  // расход на пробы с сервера в сутки
+	CheckBudgetBytes int64          `json:"check_budget_bytes"` // расход на проверку путей в сутки, в мобильной сети
+	HoldSeconds      int            `json:"hold_seconds"`       // не уходить с нового пути раньше
+	RetrySeconds     int            `json:"retry_seconds"`      // повтор, когда живых путей нет
+}
+
+// Update — последняя версия приложения. Пока только номер: файл человек берёт в
+// боте. Адрес файла и контрольная сумма появятся здесь же вместе с обновлением
+// из приложения.
+type Update struct {
+	Version string `json:"version"` // пусто, пока файл боту не прислан
 }
 
 // Config — всё, что приложение получает одним запросом.
@@ -78,6 +88,7 @@ type Config struct {
 	Probe          ProbePlan `json:"probe"`
 	Hosts          []string  `json:"hosts"`
 	SupportURL     string    `json:"support_url"`
+	Update         Update    `json:"update"` // заполняет вызывающий: LatestRelease
 	RefreshSeconds int       `json:"refresh_seconds"`
 }
 
@@ -93,7 +104,8 @@ func BuildConfig(user database.User, devices int64, links, calls []string, pc pr
 		},
 		Probe: ProbePlan{
 			Targets: []probe.Target{}, MinBytes: probe.MinBytes, PauseMs: probePauseMs,
-			TaskBudgetBytes: taskBudgetBytes, HoldSeconds: holdSeconds, RetrySeconds: retrySeconds,
+			TaskBudgetBytes: taskBudgetBytes, CheckBudgetBytes: checkBudgetBytes,
+			HoldSeconds: holdSeconds, RetrySeconds: retrySeconds,
 		},
 		Hosts: s.Hosts, SupportURL: s.SupportURL, RefreshSeconds: refreshSeconds,
 	}
