@@ -156,6 +156,18 @@ type AppLog struct {
 	Body       string    `gorm:"type:text" json:"body"`
 }
 
+// AppRelease — файл своего приложения, который раздаёт бот (bot/appfile.go).
+// Админ присылает его боту документом; сам файл хранит Telegram, здесь только
+// его file_id. Людям уходит последняя запись.
+type AppRelease struct {
+	ID        uint `gorm:"primaryKey"`
+	FileID    string
+	FileName  string
+	Size      int64
+	Version   string
+	CreatedAt time.Time
+}
+
 // TelemetConfig — настройки MTProto прокси (синглтон, одна запись)
 type TelemetConfig struct {
 	ID        uint           `gorm:"primaryKey" json:"id"`
@@ -356,7 +368,7 @@ func Init(path string) {
 	}
 
 	// Миграция схемы
-	err = DB.AutoMigrate(&User{}, &ConnectionLog{}, &InboundConfig{}, &TelemetConfig{}, &TelemetUser{}, &WireGuardConfig{}, &TrafficDaily{}, &InboundTrafficDaily{}, &ProbeResult{}, &AppDevice{}, &AppLoginCode{}, &AppLog{})
+	err = DB.AutoMigrate(&User{}, &ConnectionLog{}, &InboundConfig{}, &TelemetConfig{}, &TelemetUser{}, &WireGuardConfig{}, &TrafficDaily{}, &InboundTrafficDaily{}, &ProbeResult{}, &AppDevice{}, &AppLoginCode{}, &AppLog{}, &AppRelease{})
 	if err != nil {
 		log.Fatal("Migration failed:", err)
 	}
