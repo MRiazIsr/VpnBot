@@ -73,6 +73,7 @@ type ProbePlan struct {
 // Config — всё, что приложение получает одним запросом.
 type Config struct {
 	Links          []string  `json:"links"`
+	Calls          []string  `json:"calls"` // комнаты звонков (olcrtc://); отдельно от links: те разбирает Xray
 	Account        Account   `json:"account"`
 	Probe          ProbePlan `json:"probe"`
 	Hosts          []string  `json:"hosts"`
@@ -80,11 +81,12 @@ type Config struct {
 	RefreshSeconds int       `json:"refresh_seconds"`
 }
 
-// BuildConfig собирает ответ с настройками. Чистая функция: links и targets
-// готовит вызывающий.
-func BuildConfig(user database.User, devices int64, links []string, pc probe.Config, targets []probe.Target, s Settings) Config {
+// BuildConfig собирает ответ с настройками. Чистая функция: links, calls и
+// targets готовит вызывающий.
+func BuildConfig(user database.User, devices int64, links, calls []string, pc probe.Config, targets []probe.Target, s Settings) Config {
 	cfg := Config{
 		Links: []string{},
+		Calls: []string{},
 		Account: Account{
 			Status: user.Status, ExpiresAt: user.ExpiryDate,
 			TrafficUsed: user.TrafficUsed, TrafficLimit: user.TrafficLimit, Devices: devices,
@@ -97,6 +99,7 @@ func BuildConfig(user database.User, devices int64, links []string, pc probe.Con
 	}
 	if user.Status == "active" {
 		cfg.Links = append(cfg.Links, links...)
+		cfg.Calls = append(cfg.Calls, calls...)
 	}
 	if !pc.Enabled() {
 		return cfg

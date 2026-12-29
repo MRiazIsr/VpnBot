@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"vpnbot/database"
+	"vpnbot/service"
 	"vpnbot/service/dispatcher"
 	"vpnbot/service/probe"
 
@@ -181,7 +182,7 @@ func appConfig(c *gin.Context) {
 	pc := probe.ConfigFromEnv()
 	c.JSON(http.StatusOK, dispatcher.BuildConfig(
 		user, dispatcher.Devices(database.DB, user.ID),
-		subscriptionLinks(vless, user, serverIP),
+		subscriptionLinks(vless, user, serverIP), service.CallsLinks(),
 		pc, probe.BuildTargets(pc, inbounds, probe.LoadExtra(pc.ExtraPath)),
 		dispatcher.SettingsFromEnv(),
 	))

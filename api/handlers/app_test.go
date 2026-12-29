@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -13,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"vpnbot/database"
+	"vpnbot/service"
 	"vpnbot/service/dispatcher"
 	"vpnbot/service/probe"
 )
@@ -387,6 +391,38 @@ func TestApp_LinksAreVlessOnly(t *testing.T) {
 	}
 	if len(cfg.Links) != 1 || !strings.Contains(cfg.Links[0], ":2051?") {
 		t.Fatalf("ссылки: %q; ждали одну, профиля DE-TCP", cfg.Links)
+	}
+}
+
+// Комнаты звонков идут отдельным полем: links приложение целиком отдаёт в разбор ссылок Xray.
+func TestApp_CallsInConfig(t *testing.T) {
+	r, user := newAppEnv(t)
+	key := appSignIn(t, r, user.ID, appDevA)
+	old := service.CallsSubPath
+	t.Cleanup(func() { service.CallsSubPath = old })
+	service.CallsSubPath = filepath.Join(t.TempDir(), "calls-sub.txt")
+
+	w := appDo(r, "GET", "/app/v1/config", key, "")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"calls":[]`) {
+		t.Errorf("файла нет, ждали 200 и \"calls\":[]: %d %s", w.Code, w.Body.String())
+	}
+
+	body := "#name: Звонки\r\n\r\nolcrtc://mtslink?vp8channel@https://room.test/j/1/2#00ff$МТС Линк\r\n##name: Первый\r\nolcrtc://salutejazz?datachannel@code:pass#11ee\r\n"
+	if err := os.WriteFile(service.CallsSubPath, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := appJSONBody(t, appDo(r, "GET", "/app/v1/config", key, ""))
+	want := []any{"olcrtc://mtslink?vp8channel@https://room.test/j/1/2#00ff$МТС Линк", "olcrtc://salutejazz?datachannel@code:pass#11ee"}
+	if !reflect.DeepEqual(got["calls"], want) {
+		t.Errorf("calls = %v, ждали %v", got["calls"], want)
+	}
+	if links, _ := got["links"].([]any); len(links) != 1 || !strings.HasPrefix(links[0].(string), "vless://") {
+		t.Errorf("links изменились: %v", got["links"])
+	}
+
+	database.DB.Model(&user).Update("status", "banned")
+	if w := appDo(r, "GET", "/app/v1/config", key, ""); w.Code != http.StatusForbidden || strings.Contains(w.Body.String(), "olcrtc://") {
+		t.Errorf("заблокированному ждали 403 без комнат: %d %s", w.Code, w.Body.String())
 	}
 }
 
