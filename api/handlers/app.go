@@ -180,12 +180,16 @@ func appConfig(c *gin.Context) {
 		}
 	}
 	pc := probe.ConfigFromEnv()
-	c.JSON(http.StatusOK, dispatcher.BuildConfig(
+	cfg := dispatcher.BuildConfig(
 		user, dispatcher.Devices(database.DB, user.ID),
 		subscriptionLinks(vless, user, serverIP), service.CallsLinks(),
 		pc, probe.BuildTargets(pc, inbounds, probe.LoadExtra(pc.ExtraPath)),
 		dispatcher.SettingsFromEnv(),
-	))
+	)
+	if rel, ok := dispatcher.LatestRelease(database.DB); ok {
+		cfg.Update.Version = rel.Version
+	}
+	c.JSON(http.StatusOK, cfg)
 }
 
 // appReport принимает замер в ту же таблицу, что и страница-зонд.
