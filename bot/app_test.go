@@ -10,7 +10,8 @@ import (
 	"vpnbot/service/dispatcher"
 )
 
-var appCodeMessage = regexp.MustCompile(`^Код для входа в приложение: ([A-Z2-9]{4}-[A-Z2-9]{4})\nДействует 7 дней, сработает один раз\.$`)
+// Код без дефиса и моноширинный: в Telegram такой текст копируется одним нажатием.
+var appCodeMessage = regexp.MustCompile(`^Код для входа в приложение:\n<code>([A-Z2-9]{8})</code>\nНажмите на код, чтобы скопировать\. Действует 7 дней, сработает один раз\.$`)
 
 // resetAppCodeCap — счётчик кодов общий на процесс: каждому тесту — свой.
 func resetAppCodeCap(t *testing.T) {
@@ -48,9 +49,9 @@ func TestApp_IssuesCodeToActiveUser(t *testing.T) {
 	if m == nil {
 		t.Fatalf("текст ответа: %q", got[0])
 	}
-	// Обычный текст: разметка в ответе с кодом не нужна и может его испортить.
-	if pm := f.params("sendMessage")[0]["parse_mode"]; pm != nil && pm != "" {
-		t.Errorf("parse_mode = %v, ждали обычный текст", pm)
+	// Без разметки HTML тег <code> дойдёт до человека буквами, и нажатие код не скопирует.
+	if pm := f.params("sendMessage")[0]["parse_mode"]; pm != "HTML" {
+		t.Errorf("parse_mode = %v, ждали HTML", pm)
 	}
 
 	codes := appCodes(t)
@@ -60,7 +61,7 @@ func TestApp_IssuesCodeToActiveUser(t *testing.T) {
 	if left := time.Until(codes[0].ExpiresAt); left < 7*24*time.Hour-time.Minute || left > 7*24*time.Hour+time.Minute {
 		t.Errorf("срок кода %v, ждали около 7 суток", left)
 	}
-	if strings.Contains(codes[0].CodeHash, strings.ReplaceAll(m[1], "-", "")) {
+	if strings.Contains(codes[0].CodeHash, m[1]) {
 		t.Error("код лежит в базе открытым текстом")
 	}
 	// Код из сообщения — настоящий: по нему входит устройство этого человека.
@@ -162,5 +163,54 @@ func TestApp_CodeRateLimit(t *testing.T) {
 	}
 	if codes := appCodes(t); len(codes) != appCodesPerHour {
 		t.Errorf("кодов в базе %d, ждали %d", len(codes), appCodesPerHour)
+	}
+}
+
+// Кнопка входа в приложение висит на закреплённой клавиатуре, пока раздел включён:
+// команду /app человек сам не найдёт.
+func TestApp_ButtonOnKeyboard(t *testing.T) {
+	for hosts, want := range map[string]bool{"https://www.site.test": true, "": false} {
+		t.Run("APP_HOSTS="+hosts, func(t *testing.T) {
+			newTestDB(t)
+			t.Setenv("APP_HOSTS", hosts)
+			t.Setenv("JWT_SECRET", probeBotSecret)
+			seedProbeUser(t, 11, "active")
+			f := newFakeAPI(t)
+			b := newTestBot(t, f)
+			registerHandlers(b)
+
+			b.ProcessUpdate(textUpdate(11, "/start"))
+
+			sent := f.params("sendMessage")
+			m := markup(sent[len(sent)-1])
+			if got := strings.Contains(m, appButtonText); got != want {
+				t.Errorf("кнопка на клавиатуре: %v, ждали %v: %s", got, want, m)
+			}
+			if !strings.Contains(m, "🔑 Подключиться") || !strings.Contains(m, "🆘 Помощь") {
+				t.Errorf("пропали прежние кнопки: %s", m)
+			}
+		})
+	}
+}
+
+// Нажатие кнопки — тот же код, что по команде /app.
+func TestApp_ButtonIssuesCode(t *testing.T) {
+	newTestDB(t)
+	resetAppCodeCap(t)
+	t.Setenv("APP_HOSTS", "https://www.site.test")
+	t.Setenv("JWT_SECRET", probeBotSecret)
+	user := seedProbeUser(t, 11, "active")
+	f := newFakeAPI(t)
+	b := newTestBot(t, f)
+	registerHandlers(b)
+
+	b.ProcessUpdate(textUpdate(11, appButtonText))
+
+	got := f.texts(11)
+	if len(got) != 1 || !appCodeMessage.MatchString(got[0]) {
+		t.Fatalf("ответ на кнопку: %q", got)
+	}
+	if codes := appCodes(t); len(codes) != 1 || codes[0].UserID != user.ID {
+		t.Fatalf("коды в базе: %+v", codes)
 	}
 }
