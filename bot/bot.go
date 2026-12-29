@@ -77,7 +77,11 @@ func registerHandlers(b *tele.Bot) {
 	btnStatus := menu.Text("📊 Статус")
 	btnConnect := menu.Text("🔑 Подключиться")
 	btnHelp := menu.Text("🆘 Помощь")
-	menu.Reply(menu.Row(btnStatus, btnConnect), menu.Row(btnHelp))
+	rows := []tele.Row{menu.Row(btnStatus, btnConnect)}
+	if appReady() { // вход в своё приложение: кнопка висит, пока раздел включён
+		rows = append(rows, menu.Row(menu.Text(appButtonText)))
+	}
+	menu.Reply(append(rows, menu.Row(btnHelp))...)
 
 	// Гостевое меню
 	guestMenu := &tele.ReplyMarkup{ResizeKeyboard: true, IsPersistent: true}
